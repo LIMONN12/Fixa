@@ -30,7 +30,8 @@ public/                 ← сайт (статические файлы)
   legal/                ← Terms, Privacy, Refund (нужны Paddle)
   pricing.html          ← публичная страница с ценами (нужна для одобрения в Paddle)
   vendor/pdfjs/         ← pdf.js 6.2.108 (Apache-2.0)
-functions/api/          ← серверные функции Cloudflare (лицензии и импорт по ссылке)
+functions/api/          ← серверные функции (лицензии и импорт по ссылке)
+worker.js, wrangler.jsonc ← точка входа и настройки Cloudflare Workers
 server/lib.js           ← общий серверный код
 tests/                  ← тесты сервера и сквозные тесты в Chrome
 tools/genkeys.html      ← генератор ключей лицензий (открыть локально в браузере)
@@ -45,13 +46,10 @@ tools/genkeys.html      ← генератор ключей лицензий (о
 2. Нажмите **uploading an existing file** и перетащите **содержимое** папки `fixa-web` (папки `public`, `functions`, `server` и остальные файлы).
 3. Нажмите **Commit changes**.
 
-### 2. Подключите Cloudflare Pages
-1. Зарегистрируйтесь на dash.cloudflare.com, затем откройте **Workers & Pages → Create → Pages → Connect to Git** и выберите репозиторий.
-2. Настройки сборки:
-   - Framework preset: **None**
-   - Build command: *(пусто)*
-   - Build output directory: **`public`**
-3. Нажмите **Save and Deploy**. Через минуту сайт заработает по адресу вида `https://fixa-xxx.pages.dev`.
+### 2. Подключите Cloudflare
+1. Зарегистрируйтесь на dash.cloudflare.com, затем откройте **Workers & Pages → Create → Import a repository** и выберите репозиторий.
+2. Настройки: Project name `fixa`, Build command — пусто, Deploy command — `npx wrangler deploy` (по умолчанию). Все остальные настройки берутся из `wrangler.jsonc`.
+3. Нажмите **Deploy**. Через минуту сайт заработает по адресу вида `https://fixa.<ваш-поддомен>.workers.dev`.
 
 Своё доменное имя можно подключить позже: **Custom domains** (домен .com стоит около $10 в год).
 
@@ -86,7 +84,7 @@ Paddle принимает продавцов из Молдовы и Украин
 6. Сохраните изменения в GitHub (Edit, затем Commit). Cloudflare пересоберёт сайт сам.
 
 ### 5. Добавьте серверные переменные в Cloudflare
-Откройте **Pages → ваш проект → Settings → Variables and Secrets** (для Production и Preview):
+Откройте **Workers & Pages → fixa → Settings → Variables and Secrets**:
 
 | Имя | Значение | Тип |
 |---|---|---|
@@ -97,7 +95,7 @@ Paddle принимает продавцов из Молдовы и Украин
 | `PADDLE_API_KEY` | API key из Paddle | **Secret** |
 | `LICENSE_PRIVATE_JWK` | приватный ключ из шага 3 | **Secret** |
 
-Затем откройте **Deployments → Retry deployment**, чтобы переменные подхватились.
+Переменные применяются сразу после сохранения.
 
 Рекомендуется также включить защиту от перебора: **Security → WAF → Rate limiting rules**, правило «URI Path starts with `/api/`» с лимитом 30 запросов в минуту с одного IP (на бесплатном плане доступно одно правило).
 
