@@ -3,7 +3,9 @@ import { t, nf, lang, setLang, LANGS } from './i18n.js';
 import { countWords, bionicFragment } from './bionic.js';
 import { settings, setSetting, onSettings } from './settings.js';
 import { applyLook } from './look.js';
-import { listDocs, addDoc, deleteDoc, putDoc, persist } from './db.js';
+import { listDocs, addDoc, deleteDoc, putDoc, putCover, persist } from './db.js';
+import { makeThumb, forgetCover } from './covers.js';
+import { renderView, viewPicker } from './views.js';
 import { CONFIG } from './config.js';
 import { renderReader } from './reader.js';
 import { supportSheet, supportBanner, maybeRemind, countOpen, openPatreon } from './support.js';
@@ -41,6 +43,8 @@ function makeDoc(book) {
 async function saveBook(book, open = true) {
   const { doc, content } = makeDoc(book);
   try {
+    const thumb = await makeThumb(book.cover);
+    if (thumb) { await putCover(doc.id, thumb); doc.cover = true; }
     await addDoc(doc, content);
   } catch (e) {
     toast(e?.name === 'QuotaExceededError' ? t('storageWarn') : t('importFailed'));
@@ -68,42 +72,43 @@ async function seedSample() {
 // ---------------- Библиотека ----------------
 async function renderLibrary() {
   const docs = await listDocs();
-  const used = docs.filter((d) => !d.sample).length;
   let query = '';
-
-  const list = h('div', { class: 'doc-list' });
-  const paintList = () => {
+  const area = h('div', { class: 'lib-content' });
+  const continueDoc = docs.filter((d) => d.lastOpenedAt && d.progress < 0.98).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
+  const api = {
+    open: (d) => ctx.go('#/read/' + d.id),
+    actions: docActions,
+    continueDoc,
+    banner: null,
+  };
+  const paint = () => {
     const q = query.toLowerCase();
     const items = docs.filter((d) => !q || d.title.toLowerCase().includes(q) || (d.author || '').toLowerCase().includes(q) || (d.preview || '').toLowerCase().includes(q));
-    list.replaceChildren(...items.map(docRow));
+    api.banner = q ? null : supportBanner();
+    api.continueDoc = q ? null : continueDoc;
+    area.replaceChildren(renderView(items, api));
   };
 
-  const cont = docs.filter((d) => d.lastOpenedAt && d.progress < 0.98).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
-
   const header = h('header', { class: 'lib-bar' },
-    h('button', { class: 'icon-btn', 'aria-label': t('settings'), onClick: () => ctx.go('#/settings') }, icon('gear')),
+    h('button', { class: 'icon-btn tinted', 'aria-label': t('settings'), onClick: () => ctx.go('#/settings') }, icon('gear')),
     h('h1', { text: t('library') }),
-    h('button', { class: 'pill', onClick: supportSheet, 'aria-label': t('supportBtn') }, icon('heart', 16), t('support')));
+    docs.length ? h('button', { class: 'icon-btn tinted', 'aria-label': t('libraryView'), onClick: () => viewPicker(() => route({ silent: true })) }, icon('grid')) : null,
+    h('button', { class: 'pill', onClick: supportSheet, 'aria-label': t('supportBtn') }, icon('heart', 16), h('span', { class: 'pill-text', text: t('support') })));
 
   const search = docs.length > 3 ? h('label', { class: 'search' }, icon('search', 18),
-    h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), onInput: (e) => { query = e.target.value; paintList(); } })) : null;
-
-  const installBanner = installCta();
+    h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), onInput: (e) => { query = e.target.value; paint(); } })) : null;
 
   const content = docs.length === 0
     ? h('div', { class: 'empty' }, h('div', { class: 'empty-ic' }, icon('book', 40)), h('h2', { text: t('emptyTitle') }), h('p', { text: t('emptyText') }),
         h('button', { class: 'btn primary', onClick: addMenu }, t('addFirst')))
-    : h('div', {},
-        cont ? continueCard(cont) : null,
-        supportBanner(),
-        list);
+    : area;
 
   const fab = h('button', { class: 'fab', onClick: addMenu }, icon('plus'), h('span', { text: t('add') }));
   const drop = h('div', { class: 'drop-hint', text: t('addFile') });
 
-  const page = h('div', { class: 'library' }, header, h('main', { class: 'lib-main' }, installBanner, search, content), fab, drop);
+  const page = h('div', { class: 'library view-' + settings.libraryView }, header, h('main', { class: 'lib-main' }, installCta(), search, content), fab, drop);
   root.replaceChildren(page);
-  paintList();
+  if (docs.length) paint();
 
   // Перетаскивание файлов на компьютере
   const onDrag = (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); page.classList.add('dragging'); } };
@@ -115,36 +120,12 @@ async function renderLibrary() {
   return () => {};
 }
 
-function docRow(d) {
-  const minutes = Math.max(1, Math.ceil((d.wordCount * (1 - (d.progress || 0))) / settings.wpm));
-  const row = h('div', { class: 'doc-row', role: 'listitem' },
-    h('button', { class: 'doc-open', onClick: () => ctx.go('#/read/' + d.id) },
-      h('span', { class: 'doc-ic' }, icon(d.source === 'paste' ? 'pen' : d.source === 'web' ? 'link' : d.source === 'sample' ? 'bolt' : 'book', 20)),
-      h('span', { class: 'doc-meta' },
-        h('strong', { class: 'doc-title' }, d.title, d.favorite ? h('span', { class: 'fav' }, icon('star', 12)) : null),
-        h('small', { class: 'doc-sub', text: d.author ? d.author : d.preview }),
-        h('span', { class: 'doc-foot' }, t('minLeft', { n: nf(minutes) }),
-          d.progress > 0 ? h('span', { class: 'mini-progress' }, h('span', { style: { transform: `scaleX(${d.progress})` } })) : null))),
-    h('button', { class: 'icon-btn doc-more', 'aria-label': t('delete'), onClick: () => docActions(d) }, icon('trash', 18)));
-  return row;
-}
-
 function docActions(d) {
   const s = sheet(h('div', { class: 'menu' },
     h('h3', { class: 'sheet-title', text: d.title }),
-    h('button', { class: 'menu-item', onClick: async () => { d.favorite = !d.favorite; await putDoc(d); s.close(); route(); } }, icon('star'), d.favorite ? t('unfavorite') : t('favorite')),
-    h('button', { class: 'menu-item danger', onClick: async () => { await deleteDoc(d.id); s.close(); route(); } }, icon('trash'), t('delete')),
-    h('button', { class: 'menu-item', onClick: () => s.close() }, t('cancel'))));
-}
-
-function continueCard(d) {
-  const minutes = Math.max(1, Math.ceil((d.wordCount * (1 - d.progress)) / settings.wpm));
-  return h('button', { class: 'continue', onClick: () => ctx.go('#/read/' + d.id) },
-    h('span', { class: 'eyebrow light' }, t('continueReading')),
-    h('strong', { text: d.title }),
-    h('span', { class: 'continue-progress' }, h('span', { class: 'bar' }, h('span', { style: { transform: `scaleX(${d.progress})` } })),
-      h('span', { text: Math.round(d.progress * 100) + '%' })),
-    h('small', { text: t('aboutMinLeft', { n: nf(minutes) }) }));
+    h('button', { class: 'menu-item', onClick: () => { s.close(); ctx.go('#/read/' + d.id); } }, icon('book'), t('read')),
+    h('button', { class: 'menu-item', onClick: async () => { d.favorite = !d.favorite; await putDoc(d); s.close(); route({ silent: true }); } }, icon('star'), d.favorite ? t('unfavorite') : t('favorite')),
+    h('button', { class: 'menu-item danger', onClick: async () => { await deleteDoc(d.id); forgetCover(d.id); s.close(); route({ silent: true }); } }, icon('trash'), t('delete'))));
 }
 
 function installCta() {

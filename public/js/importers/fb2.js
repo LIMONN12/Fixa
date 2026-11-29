@@ -59,5 +59,26 @@ export function parseFb2(bytes, fallbackTitle) {
     walk(body);
   }
 
-  return { title, author: authors.slice(0, 3).join(', '), chapters: chapters.filter((c) => c.paras.length) };
+  return { title, author: authors.slice(0, 3).join(', '), chapters: chapters.filter((c) => c.paras.length), cover: readCover(doc, ti) };
+}
+
+/** Обложка FB2: <coverpage><image l:href="#id"/> → <binary id="id"> в base64 */
+function readCover(doc, ti) {
+  try {
+    const cp = ti && byLocal(ti, 'coverpage');
+    const img = cp && byLocal(cp, 'image');
+    if (!img) return null;
+    let href = '';
+    for (const a of img.attributes) if (a.localName === 'href') href = a.value;
+    const id = href.replace(/^#/, '');
+    if (!id) return null;
+    const bin = allByLocal(doc, 'binary').find((b) => b.getAttribute('id') === id);
+    if (!bin) return null;
+    const b64 = bin.textContent.replace(/\s+/g, '');
+    if (b64.length > 20 * 1024 * 1024) return null;
+    const raw = atob(b64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return { bytes, type: bin.getAttribute('content-type') || 'image/jpeg' };
+  } catch { return null; }
 }

@@ -44,5 +44,9 @@ export async function parseDocx(buffer, fallbackTitle) {
     if (!cur) { cur = { title, paras: [] }; chapters.push(cur); }
     cur.paras.push(text);
   }
-  return { title, author: '', chapters: chapters.filter((c) => c.paras.length) };
+  let cover = null;
+  for (const name of ['docProps/thumbnail.jpeg', 'docProps/thumbnail.jpg', 'docProps/thumbnail.png']) {
+    if (zip.has(name)) { cover = { bytes: await zip.read(name), type: name.endsWith('png') ? 'image/png' : 'image/jpeg' }; break; }
+  }
+  return { title, author: '', chapters: chapters.filter((c) => c.paras.length), cover };
 }

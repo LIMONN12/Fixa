@@ -117,6 +117,7 @@ function sanitizeBook(b) {
     title: clip(b.title, 200) || 'Untitled',
     author: clip(b.author, 200),
     source: b.source,
+    cover: b.cover || null,
     chapters: b.chapters.slice(0, 5000).map((c) => ({
       title: clip(c.title, 160),
       paras: c.paras.map((p) => clip(p, 20000)).filter(Boolean),

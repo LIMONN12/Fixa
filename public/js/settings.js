@@ -8,7 +8,7 @@ export const DEFAULTS = {
   // Страница
   theme: 'auto', brightness: 1, pageTurn: 'slide',
   // Прочее
-  wpm: 350, onboarded: false,
+  wpm: 350, onboarded: false, libraryView: 'list',
 };
 
 // Темы как в Apple Books: светлые и тёмные фоны
@@ -46,6 +46,7 @@ function load() {
     if (!FONTS[out.font]) out.font = 'serif';
     if (!MARGINS[out.margins]) out.margins = 'normal';
     if (!['slide', 'curl', 'scroll'].includes(out.pageTurn)) out.pageTurn = 'slide';
+    if (!['list', 'shelf', 'grid', 'carousel', 'compact'].includes(out.libraryView)) out.libraryView = 'list';
     return out;
   } catch { return { ...DEFAULTS }; }
 }
@@ -66,7 +67,7 @@ export function setSetting(key, value) {
 
 /** Сброс оформления чтения (без сброса онбординга и скорости Flow) */
 export function resetLook() {
-  for (const k of Object.keys(DEFAULTS)) if (k !== 'onboarded' && k !== 'wpm') settings[k] = DEFAULTS[k];
+  for (const k of Object.keys(DEFAULTS)) if (k !== 'onboarded' && k !== 'wpm' && k !== 'libraryView') settings[k] = DEFAULTS[k];
   persist();
   listeners.forEach((fn) => fn('*', null));
 }

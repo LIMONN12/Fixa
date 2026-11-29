@@ -38,6 +38,23 @@ export async function parsePdf(buffer, fallbackTitle, onProgress) {
     if (meta?.info?.Author) author = String(meta.info.Author).trim();
   } catch {}
 
+  // Обложка — первая страница, отрисованная в картинку
+  let cover = null;
+  try {
+    const p1 = await pdf.getPage(1);
+    const vp0 = p1.getViewport({ scale: 1 });
+    const scale = Math.min(2, 480 / vp0.width);
+    const vp = p1.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+    const c2d = canvas.getContext('2d');
+    c2d.fillStyle = '#fff'; c2d.fillRect(0, 0, canvas.width, canvas.height);
+    await p1.render({ canvasContext: c2d, viewport: vp, intent: 'display' }).promise;
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
+    if (blob) cover = { blob, type: 'image/jpeg' };
+    p1.cleanup();
+  } catch {}
+
   // Страницы → строки → абзацы
   const pageParas = [];
   for (let i = 1; i <= pdf.numPages; i++) {
@@ -91,7 +108,7 @@ export async function parsePdf(buffer, fallbackTitle, onProgress) {
     }
   }
   await task.destroy().catch(() => {});
-  return { title, author, chapters };
+  return { title, author, chapters, cover };
 }
 
 /** Склеивает строки PDF в абзацы, убирая переносы слов */

@@ -1,6 +1,6 @@
 import { h, icon, sheet, debounce, haptic } from './ui.js';
 import { t, nf } from './i18n.js';
-import { bionicFragment, splitWords } from './bionic.js';
+import { bionicFragment, splitWords, mergeTokens } from './bionic.js';
 import { settings, setSetting, onSettings } from './settings.js';
 import { getDoc, getContent, putDoc } from './db.js';
 import { openFlow } from './flow.js';
@@ -102,18 +102,19 @@ export async function renderReader(root, id, ctx) {
   // ----- Flow и главы -----
   function startFlow() {
     const { ch, p } = pos;
-    const words = [], map = [];
+    const words = [], map = [], ends = new Set();
     for (let ci = ch; ci < chapters.length; ci++) {
       const paras = chapters[ci].paras;
       for (let pi = ci === ch ? p : 0; pi < paras.length; pi++) {
-        for (const w of splitWords(paras[pi])) { words.push(w); map.push(ci * 1e6 + pi); }
+        for (const w of mergeTokens(splitWords(paras[pi]))) { words.push(w); map.push(ci * 1e6 + pi); }
+        if (words.length) ends.add(words.length - 1);
       }
       if (words.length > 300000) break;
     }
     openFlow(words, (i) => {
       const code = map[Math.min(i, map.length - 1)];
       if (code !== undefined) layout.jumpTo(Math.floor(code / 1e6), code % 1e6);
-    });
+    }, { ends });
   }
 
   function showChapters() {

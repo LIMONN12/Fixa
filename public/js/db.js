@@ -1,6 +1,6 @@
 // Хранилище библиотеки в IndexedDB (всё остаётся на устройстве пользователя).
 const DB_NAME = 'fixa';
-const VERSION = 1;
+const VERSION = 2;
 let dbp;
 
 function open() {
@@ -11,6 +11,7 @@ function open() {
       const db = req.result;
       if (!db.objectStoreNames.contains('docs')) db.createObjectStore('docs', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('content')) db.createObjectStore('content', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('covers')) db.createObjectStore('covers', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -56,10 +57,19 @@ export function addDoc(doc, content) {
 }
 
 export function deleteDoc(id) {
-  return tx(['docs', 'content'], 'readwrite', (t) => {
+  return tx(['docs', 'content', 'covers'], 'readwrite', (t) => {
     t.objectStore('docs').delete(id);
     t.objectStore('content').delete(id);
+    t.objectStore('covers').delete(id);
   });
+}
+
+export function putCover(id, blob) {
+  return tx(['covers'], 'readwrite', (t) => { t.objectStore('covers').put({ id, blob }); });
+}
+
+export function getCover(id) {
+  return tx(['covers'], 'readonly', (t) => req2p(t.objectStore('covers').get(id))).then((r) => r?.blob || null);
 }
 
 /** Просим браузер не удалять данные при нехватке места */

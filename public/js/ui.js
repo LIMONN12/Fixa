@@ -5,7 +5,7 @@ export function h(tag, props = {}, ...children) {
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null || v === false) continue;
     if (k === 'class') el.className = v;
-    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k === 'style' && typeof v === 'object') { for (const [sk, sv] of Object.entries(v)) { if (sk.startsWith('--')) el.style.setProperty(sk, String(sv)); else el.style[sk] = sv; } }
     else if (k === 'dataset') Object.assign(el.dataset, v);
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'text') el.textContent = v;
@@ -49,6 +49,11 @@ const ICONS = {
   download: 'M12 3v12M7 10l5 5 5-5M5 21h14',
   bolt: 'M13 2 3 14h9l-1 8 10-12h-9l1-8Z',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3',
+  dots: 'M6.5 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM13.5 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM20.5 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z',
+  rows: 'M4 4.5h16v6H4zM4 13.5h16v6H4z',
+  shelf: 'M3 20.5h18M5.5 20.5V6h3.5v14.5M10.5 20.5V3.5H14v17M15.5 20.5l2.2-13.8 3.3.6-2.2 13.2',
+  grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  carousel: 'M8 4.5h8v15H8zM3 7v10M21 7v10',
   heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8Z',
   sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
   reset: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
@@ -71,7 +76,8 @@ export function icon(name, size = 22) {
 export function sheet(content, { onClose, tall = false, peek = false, label } = {}) {
   const dlg = h('dialog', { class: 'sheet' + (tall ? ' tall' : '') + (peek ? ' peek' : ''), 'aria-label': label || null });
   const grabber = h('div', { class: 'grabber-zone', 'aria-hidden': 'true' }, h('div', { class: 'grabber' }));
-  const panel = h('div', { class: 'sheet-panel' }, grabber, content);
+  // autofocus на панели: иначе браузер ставит фокус (и рамку) на первую кнопку листа
+  const panel = h('div', { class: 'sheet-panel', tabindex: '-1', autofocus: true }, grabber, content);
   dlg.append(panel);
   dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
   dlg.addEventListener('close', () => { dlg.remove(); onClose?.(); });

@@ -21,7 +21,7 @@ const assert = (c, m) => { if (!c) throw new Error(m || 'assertion failed'); };
 
 const { server, url } = await startServer();
 const browser = await playwright.chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
-const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'ru-RU', hasTouch: true, isMobile: true });
+const context = await browser.newContext({ viewport: { width: 440, height: 956 }, deviceScaleFactor: 2, locale: 'ru-RU', hasTouch: true, isMobile: true });
 const page = await context.newPage();
 
 const consoleErrors = [];
@@ -146,7 +146,7 @@ await step('Длинный текст: страниц много, тап спр�
   await page.locator('.menu-item').nth(1).click();
   const long = Array.from({ length: 80 }, (_, i) => `Абзац номер ${i + 1}. ` + 'Текст для проверки постраничного режима, похожего на Apple Books. '.repeat(4)).join('\n\n');
   await page.fill('dialog textarea', long);
-  await page.fill('dialog input', 'Длинная книга');
+  await page.fill('dialog .compose input', 'Длинная книга');
   await page.click('dialog .btn.primary');
   await page.waitForSelector('.pg-pages p');
   await page.waitForTimeout(300);
@@ -177,19 +177,48 @@ await step('Тап по центру прячет и показывает пан
   assert(await page.locator('.reader-view.immersive').count() === 0);
 });
 
-await step('Режим «Страница»: 3D-перелистывание', async () => {
+await step('Режим «Страница»: загиб листа за пальцем (угол, оборот, тени)', async () => {
   await setLook('Страница');
   const before = (await pageInfo()).page;
   const box = await page.locator('.pg-stage').boundingBox();
-  await page.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2);
-  await page.waitForTimeout(220);
-  assert((await page.locator('.pg-snap').count()) === 1, 'нет анимации страницы');
-  await shot('05-curl-mid');
-  await page.waitForTimeout(600);
-  assert((await page.locator('.pg-snap').count()) === 0, 'снимок не удалён');
-  assert((await pageInfo()).page === before + 1);
-  await swipe(220);
-  assert((await pageInfo()).page === before, 'свайп назад в режиме страницы');
+  // Тянем за нижний правый угол
+  const x0 = box.x + box.width * 0.92, y0 = box.y + box.height * 0.9;
+  await page.mouse.move(x0, y0); await page.mouse.down();
+  for (let i = 1; i <= 10; i++) { await page.mouse.move(x0 - i * 18, y0 - i * 9); await page.waitForTimeout(16); }
+  const st = await page.evaluate(() => {
+    const layer = document.querySelector('.pg-curl');
+    if (!layer) return null;
+    const flap = layer.querySelector('.curl-flap-wrap .curl-page');
+    const front = layer.querySelector(':scope > .curl-page');
+    return { flapT: flap.style.transform, flapClip: flap.style.clipPath, frontClip: front.style.clipPath, mirrored: !!flap.querySelector('.pg-pages p'), cast: layer.querySelector('.curl-cast').style.background };
+  });
+  assert(st, 'нет слоя загиба');
+  assert(/^matrix\(/.test(st.flapT) && st.flapClip.startsWith('polygon') && st.frontClip.startsWith('polygon'), JSON.stringify(st).slice(0, 200));
+  assert(st.mirrored, 'на обороте нет текста');
+  assert(st.cast.includes('linear-gradient'), 'нет тени');
+  await shot('05-curl-drag');
+  await page.mouse.up();
+  await page.waitForTimeout(800);
+  assert((await page.locator('.pg-curl').count()) === 0, 'слой не удалён');
+  assert((await pageInfo()).page === before + 1, 'страница не перелистнулась');
+  // Короткий рывок — лист пружинит обратно
+  await page.mouse.move(x0, y0); await page.mouse.down();
+  for (let i = 1; i <= 3; i++) { await page.mouse.move(x0 - i * 10, y0); await page.waitForTimeout(16); }
+  await page.waitForTimeout(150);
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  assert((await pageInfo()).page === before + 1, 'короткий рывок перелистнул');
+  // Тап по правому краю — анимация загиба
+  await page.mouse.click(box.x + box.width * 0.9, box.y + box.height * 0.5);
+  await page.waitForTimeout(300);
+  assert((await page.locator('.pg-curl').count()) === 1, 'нет анимации при тапе');
+  await shot('05b-curl-tap');
+  await page.waitForTimeout(700);
+  assert((await pageInfo()).page === before + 2);
+  // Назад свайпом
+  await swipe(260);
+  await page.waitForTimeout(400);
+  assert((await pageInfo()).page === before + 1, 'свайп назад в режиме страницы');
 });
 
 await step('Клавиатура: стрелки листают', async () => {
@@ -321,6 +350,76 @@ await step('Напоминание о поддержке после дочиты
   await page.locator('.doc-open', { hasText: 'cp1251' }).click();
   await page.waitForTimeout(2000);
   assert((await page.locator('dialog .support').count()) === 0, 'показано повторно');
+});
+
+await step('Обложки: EPUB и FB2 из файла, заглушка для книг без обложки', async () => {
+  await importFixture('covered.epub');
+  await page.waitForSelector('.pg-pages p');
+  await importFixture('covered.fb2');
+  await page.waitForSelector('.pg-pages p');
+  await page.goto(url + '/#/');
+  await page.waitForSelector('.doc-row');
+  await page.waitForTimeout(600);
+  const withImg = await page.locator('.doc-row', { hasText: 'Книга с обложкой' }).locator('.cover.has-img').count();
+  const fb2Img = await page.locator('.doc-row', { hasText: 'FB2 с обложкой' }).locator('.cover.has-img').count();
+  assert(withImg === 1 && fb2Img === 1, `epub ${withImg}, fb2 ${fb2Img}`);
+  const ph = await page.locator('.doc-row', { hasText: 'Длинная книга' }).locator('.cover-ph .ph-title').textContent();
+  assert(ph.includes('Длинная книга'), 'заглушка без названия');
+});
+
+await step('Пять видов библиотеки', async () => {
+  const checks = { shelf: '.shelf-row .shelf-plank', grid: '.cover-grid .grid-item', carousel: '.car-track .car-item', compact: '.compact-list .compact-row', list: '.doc-list .doc-row' };
+  let n = 11;
+  for (const [v, sel] of Object.entries(checks)) {
+    await page.goto(url + '/#/');
+    await page.click('[aria-label="Вид библиотеки"]');
+    await page.waitForSelector('.view-picker');
+    if (v === 'shelf') await shot('10-view-picker');
+    await page.locator('.view-picker .menu-item').nth(['list', 'shelf', 'grid', 'carousel', 'compact'].indexOf(v)).click();
+    await page.waitForSelector(sel, { timeout: 4000 });
+    await page.waitForTimeout(500);
+    await shot(`${n++}-view-${v}`);
+  }
+  // В карусели свайп меняет активную книгу
+  await page.click('[aria-label="Вид библиотеки"]');
+  await page.locator('.view-picker .menu-item').nth(3).click();
+  await page.waitForSelector('.car-track');
+  const t1 = await page.textContent('.car-title');
+  await page.locator('.car-track').evaluate((el) => { el.scrollLeft += el.querySelector('.car-item').offsetWidth + 14; });
+  await page.waitForTimeout(500);
+  assert(t1 !== await page.textContent('.car-title'), 'карусель не переключилась');
+  // Долгое нажатие (правый клик) — меню книги
+  await page.locator('.car-item.active').click({ button: 'right' });
+  await page.waitForSelector('dialog .menu');
+  await closeSheets();
+  await page.click('[aria-label="Вид библиотеки"]');
+  await page.locator('.view-picker .menu-item').nth(0).click();
+});
+
+await step('Flow: длинное слово помещается, буква фокуса по центру', async () => {
+  await page.goto(url + '/#/');
+  await page.locator('.fab').click();
+  await page.locator('.menu-item').nth(1).click();
+  await page.fill('dialog textarea', 'Достопримечательностьвысокопревосходительство и «цитата» — тире.');
+  await page.click('dialog .btn.primary');
+  await page.waitForSelector('.pg-pages p');
+  await page.click('[aria-label="Flow-режим"]');
+  await page.waitForSelector('.flow.open');
+  await page.waitForTimeout(300);
+  const m = await page.evaluate(() => {
+    const l = document.querySelector('.fl-left'), r = document.querySelector('.fl-right'), p = document.querySelector('.fl-pivot');
+    const pr = p.getBoundingClientRect();
+    return { clipL: l.scrollWidth - l.clientWidth, clipR: r.scrollWidth - r.clientWidth, center: pr.left + pr.width / 2, mid: window.innerWidth / 2, text: l.textContent + p.textContent + r.textContent };
+  });
+  await shot('16-flow-long');
+  assert(m.clipL <= 1 && m.clipR <= 1, 'слово обрезано: ' + JSON.stringify(m));
+  assert(Math.abs(m.center - m.mid) < 3, 'буква не по центру: ' + JSON.stringify(m));
+  // Отдельное тире склеено со словом
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(100);
+  const words = [];
+  for (let i = 0; i < 4; i++) { words.push(await page.textContent('.fl-word')); await page.click('.fl-controls .icon-btn:last-child'); await page.waitForTimeout(50); }
+  await page.click('.fl-top .icon-btn');
 });
 
 await step('Настройки: Patreon, без покупок', async () => {

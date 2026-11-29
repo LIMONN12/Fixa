@@ -37,7 +37,7 @@ export async function parseEpub(buffer, fallbackTitle) {
 
   const manifest = new Map();
   for (const item of allByLocal(opf, 'item')) {
-    manifest.set(item.getAttribute('id'), { href: item.getAttribute('href') || '', type: item.getAttribute('media-type') || '' });
+    manifest.set(item.getAttribute('id'), { id: item.getAttribute('id') || '', href: item.getAttribute('href') || '', type: item.getAttribute('media-type') || '', props: item.getAttribute('properties') || '' });
   }
   const spine = allByLocal(opf, 'itemref')
     .filter((r) => r.getAttribute('linear') !== 'no')
@@ -68,7 +68,8 @@ export async function parseEpub(buffer, fallbackTitle) {
     }
     if (paras.length) chapters.push({ title: chTitle || String(n), paras });
   }
-  return { title, author, chapters };
+  const cover = await readCover(zip, opf, manifest, base).catch(() => null);
+  return { title, author, chapters, cover };
 }
 
 async function readToc(zip, opf, manifest, base) {
@@ -102,4 +103,33 @@ async function readToc(zip, opf, manifest, base) {
     }
   } catch {}
   return map;
+}
+
+/** Обложка EPUB: properties="cover-image" (EPUB3), <meta name="cover"> (EPUB2) или страница обложки */
+async function readCover(zip, opf, manifest, base) {
+  const items = [...manifest.values()];
+  let item = items.find((m) => /\bcover-image\b/.test(m.props));
+  if (!item) {
+    const meta = allByLocal(opf, 'meta').find((m) => (m.getAttribute('name') || '').toLowerCase() === 'cover');
+    const id = meta?.getAttribute('content');
+    if (id && manifest.get(id)?.type.startsWith('image/')) item = manifest.get(id);
+  }
+  if (!item) item = items.find((m) => m.type.startsWith('image/') && /cover/i.test(m.id + ' ' + m.href));
+  let path = item ? resolvePath(base, item.href) : null;
+  let type = item?.type;
+  if (!path) {
+    // Страница обложки из <guide> или первый файл спайна с одной картинкой
+    const ref = allByLocal(opf, 'reference').find((r) => (r.getAttribute('type') || '').toLowerCase() === 'cover');
+    const pagePath = ref ? resolvePath(base, ref.getAttribute('href') || '') : null;
+    if (pagePath) {
+      const pageBase = pagePath.includes('/') ? pagePath.slice(0, pagePath.lastIndexOf('/')) : '';
+      const doc = parseXml(await zip.text(pagePath) || '', 'application/xhtml+xml') || parseHtml(await zip.text(pagePath) || '');
+      const img = doc && (byLocal(doc, 'img') || byLocal(doc, 'image'));
+      const src = img && (img.getAttribute('src') || img.getAttribute('xlink:href') || img.getAttribute('href') || img.getAttributeNS('http://www.w3.org/1999/xlink', 'href'));
+      if (src) { path = resolvePath(pageBase, src); type = /\.png$/i.test(src) ? 'image/png' : /\.svg$/i.test(src) ? 'image/svg+xml' : /\.gif$/i.test(src) ? 'image/gif' : /\.webp$/i.test(src) ? 'image/webp' : 'image/jpeg'; }
+    }
+  }
+  if (!path || !zip.has(path)) return null;
+  const bytes = await zip.read(path);
+  return bytes && bytes.length < 15 * 1024 * 1024 ? { bytes, type: type || 'image/jpeg' } : null;
 }

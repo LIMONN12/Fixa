@@ -1,10 +1,10 @@
 import { h, icon, haptic } from './ui.js';
 import { t, nf } from './i18n.js';
-import { orpIndex } from './bionic.js';
+import { orpOf } from './bionic.js';
 import { settings, setSetting, FONTS } from './settings.js';
 
 /** Flow-режим (RSVP): слова по одному, буква фокуса всегда в центре */
-export function openFlow(words, onClose) {
+export function openFlow(words, onClose, { ends = new Set() } = {}) {
   if (!words.length) return;
   let i = 0, playing = false, timer = null;
 
@@ -12,6 +12,8 @@ export function openFlow(words, onClose) {
   const pivot = h('span', { class: 'fl-pivot' });
   const right = h('span', { class: 'fl-right' });
   const word = h('div', { class: 'fl-word', style: { fontFamily: (FONTS[settings.font] || FONTS.serif).css } }, left, pivot, right);
+  const onResize = () => fit();
+  window.addEventListener('resize', onResize);
   const stage = h('div', { class: 'fl-stage', onClick: toggle }, h('div', { class: 'fl-tick' }), word, h('div', { class: 'fl-tick' }));
   const timeEl = h('span', { class: 'fl-time' });
   const playBtn = h('button', { class: 'fl-play', 'aria-label': 'Play', onClick: toggle }, icon('play', 30));
@@ -33,22 +35,37 @@ export function openFlow(words, onClose) {
   document.body.append(el);
   requestAnimationFrame(() => el.classList.add('open'));
 
+  const BASE = () => Math.min(56, Math.max(34, window.innerWidth * 0.11));
   function show() {
     const w = words[i] || '';
     const chars = Array.from(w);
-    const o = Math.min(orpIndex(chars.length), Math.max(0, chars.length - 1));
+    const o = Math.min(orpOf(w), Math.max(0, chars.length - 1));
     left.textContent = chars.slice(0, o).join('');
     pivot.textContent = chars[o] || '';
     right.textContent = chars.slice(o + 1).join('');
+    fit();
     progress.value = i;
     const mins = (words.length - i) / settings.wpm;
     timeEl.textContent = mins < 1 ? '<1 min' : t('minLeft', { n: nf(Math.ceil(mins)) });
     wpmLabel.textContent = t('wpm', { n: settings.wpm });
   }
 
-  function delay(w) {
+  /** Длинные слова уменьшаем так, чтобы буква фокуса оставалась ровно по центру и ничего не обрезалось */
+  function fit() {
+    const base = BASE();
+    word.style.fontSize = base + 'px';
+    for (let k = 0; k < 3; k++) {
+      const half = Math.min(left.clientWidth, right.clientWidth) - 2;
+      const need = Math.max(left.scrollWidth, right.scrollWidth);
+      if (need <= half || half <= 0) break;
+      word.style.fontSize = Math.max(9, parseFloat(word.style.fontSize) * (half / need) * 0.98) + 'px';
+    }
+  }
+
+  function delay(w, idx) {
     let d = 60000 / settings.wpm;
-    if (/[.!?…]["»”)]?$/.test(w)) d *= 2.2;
+    if (ends.has(idx)) d *= 2.6;
+    else if (/[.!?…]["»”)]?$/.test(w)) d *= 2.2;
     else if (/[,;:—–]$/.test(w)) d *= 1.5;
     if (w.length > 9) d *= 1.3;
     return d;
@@ -57,7 +74,7 @@ export function openFlow(words, onClose) {
   function tick() {
     if (!playing) return;
     if (i >= words.length - 1) { setPlaying(false); return; }
-    timer = setTimeout(() => { i++; show(); tick(); }, delay(words[i]));
+    timer = setTimeout(() => { i++; show(); tick(); }, delay(words[i], i));
   }
 
   function setPlaying(v) {
@@ -82,6 +99,7 @@ export function openFlow(words, onClose) {
   function close() {
     setPlaying(false);
     document.removeEventListener('keydown', onKey);
+    window.removeEventListener('resize', onResize);
     el.classList.remove('open');
     setTimeout(() => el.remove(), 200);
     onClose?.(i);

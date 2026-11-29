@@ -1,10 +1,10 @@
 // Service worker: офлайн-режим. Кэшируются только файлы приложения с нашего домена.
 // ⚠️ Меняйте версию при каждом обновлении сайта — так пользователи получат свежие файлы
-const VERSION = 'fixa-v1.1.1';
+const VERSION = 'fixa-v1.2.0';
 const SHELL = [
   '/', '/index.html', '/manifest.webmanifest', '/css/app.css',
   '/js/app.js', '/js/ui.js', '/js/i18n.js', '/js/bionic.js', '/js/settings.js', '/js/db.js',
-  '/js/config.js', '/js/reader.js', '/js/pager.js', '/js/look.js', '/js/support.js', '/js/flow.js', '/js/appearance.js',
+  '/js/config.js', '/js/reader.js', '/js/pager.js', '/js/look.js', '/js/support.js', '/js/covers.js', '/js/views.js', '/js/flow.js', '/js/appearance.js',
   '/js/importers/index.js', '/js/importers/zip.js', '/js/importers/extract.js', '/js/importers/epub.js',
   '/js/importers/fb2.js', '/js/importers/docx.js', '/js/importers/pdf.js',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/favicon.svg', '/icons/apple-touch-icon.png',

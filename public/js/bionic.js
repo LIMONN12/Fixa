@@ -46,6 +46,36 @@ export function bionicFragment(text, fixation, enabled = true) {
   return frag;
 }
 
+/** Буква фокуса с учётом пунктуации: «Привет» → считаем только буквы */
+export function orpOf(word) {
+  const chars = Array.from(word);
+  const isL = (c) => /[\p{L}\p{N}]/u.test(c);
+  let first = chars.findIndex(isL);
+  if (first < 0) return Math.floor((chars.length - 1) / 2);
+  let last = chars.length - 1;
+  while (last > first && !isL(chars[last])) last--;
+  return Math.min(last, first + orpIndex(last - first + 1));
+}
+
+/** Склеивает отдельно стоящие знаки (тире, кавычки, многоточия) с соседними словами */
+export function mergeTokens(words) {
+  const out = [];
+  let pending = '';
+  for (const w of words) {
+    const hasLetter = /[\p{L}\p{N}]/u.test(w);
+    if (!hasLetter) {
+      if (/^[«„“"(\[]+$/.test(w)) { pending += w; continue; }
+      if (out.length) { out[out.length - 1] += ' ' + w; continue; }
+      pending += w;
+      continue;
+    }
+    out.push(pending + w);
+    pending = '';
+  }
+  if (pending) { if (out.length) out[out.length - 1] += ' ' + pending; else out.push(pending); }
+  return out;
+}
+
 /** Optimal Recognition Point для Flow-режима */
 export function orpIndex(len) {
   if (len <= 1) return 0;
