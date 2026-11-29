@@ -1,39 +1,79 @@
 const KEY = 'fixa.settings';
-const defaults = {
-  fixation: 0.45, dimRest: 0.25, fontSize: 19, lineHeight: 1.7, wpm: 350,
-  bionic: true, theme: 'auto', font: 'sans', onboarded: false,
+export const DEFAULTS = {
+  // Выделение
+  bionic: true, fixation: 0.45, dimRest: 0.25, weight: 700,
+  // Текст
+  font: 'serif', fontSize: 19, lineHeight: 1.6, letterSpacing: 0, wordSpacing: 0, paraSpacing: 0.9,
+  align: 'justify', hyphens: true, margins: 'normal',
+  // Страница
+  theme: 'auto', brightness: 1, pageTurn: 'slide',
+  // Прочее
+  wpm: 350, onboarded: false,
 };
 
+// Темы как в Apple Books: светлые и тёмные фоны
 export const THEMES = {
-  auto: { pro: false, label: 'Auto' },
-  paper: { pro: false, label: 'Paper', bg: '#fdfdfc', fg: '#151515' },
-  night: { pro: false, label: 'Night', bg: '#191b22', fg: '#e6e6e6' },
-  sepia: { pro: true, label: 'Sepia', bg: '#f6eddb', fg: '#45331f' },
-  oled: { pro: true, label: 'OLED', bg: '#000000', fg: '#d9d9d9' },
+  auto: { label: 'Auto', dark: null },
+  paper: { label: 'Paper', bg: '#fdfdfc', fg: '21 21 23', dark: false },
+  sepia: { label: 'Sepia', bg: '#f6eddb', fg: '69 51 31', dark: false },
+  mint: { label: 'Mint', bg: '#e4efe6', fg: '28 48 36', dark: false },
+  rose: { label: 'Rose', bg: '#f8eaea', fg: '74 40 44', dark: false },
+  quiet: { label: 'Quiet', bg: '#47474c', fg: '222 222 226', dark: true },
+  night: { label: 'Night', bg: '#191b22', fg: '230 230 232', dark: true },
+  oled: { label: 'OLED', bg: '#000000', fg: '210 210 212', dark: true },
 };
 
+// Шрифты: на iPhone и Mac — системные книжные шрифты Apple, на Android/Windows — ближайшие замены
 export const FONTS = {
-  sans: { pro: false, label: 'Sans', css: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' },
-  serif: { pro: true, label: 'Serif', css: '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", ui-serif, serif' },
-  rounded: { pro: true, label: 'Rounded', css: 'ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, sans-serif' },
-  mono: { pro: true, label: 'Mono', css: 'ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace' },
+  serif: { label: 'New York', css: 'ui-serif, "New York", "Iowan Old Style", Georgia, "Times New Roman", serif' },
+  sans: { label: 'San Francisco', css: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' },
+  georgia: { label: 'Georgia', css: 'Georgia, "Droid Serif", "Noto Serif", serif' },
+  charter: { label: 'Charter', css: 'Charter, "Bitstream Charter", "Sitka Text", Cambria, "Noto Serif", serif' },
+  palatino: { label: 'Palatino', css: 'Palatino, "Palatino Linotype", "Book Antiqua", "URW Palladio L", serif' },
+  avenir: { label: 'Avenir', css: '"Avenir Next", Avenir, "Segoe UI", "Helvetica Neue", Roboto, sans-serif' },
+  rounded: { label: 'Rounded', css: 'ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, sans-serif' },
+  mono: { label: 'Mono', css: 'ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace' },
 };
+
+export const MARGINS = { narrow: 16, normal: 28, wide: 46 };
 
 function load() {
-  try { return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { ...defaults }; }
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    const out = { ...DEFAULTS };
+    for (const k of Object.keys(DEFAULTS)) if (k in saved && typeof saved[k] === typeof DEFAULTS[k]) out[k] = saved[k];
+    if (!THEMES[out.theme]) out.theme = 'auto';
+    if (!FONTS[out.font]) out.font = 'serif';
+    if (!MARGINS[out.margins]) out.margins = 'normal';
+    if (!['slide', 'curl', 'scroll'].includes(out.pageTurn)) out.pageTurn = 'slide';
+    return out;
+  } catch { return { ...DEFAULTS }; }
 }
 
 export const settings = load();
 const listeners = new Set();
 export const onSettings = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 
+function persist() { try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch {} }
+
 export function setSetting(key, value) {
-  if (!(key in defaults)) return;
+  if (!(key in DEFAULTS) || typeof value !== typeof DEFAULTS[key]) return;
+  if (settings[key] === value) return;
   settings[key] = value;
-  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch {}
+  persist();
   listeners.forEach((fn) => fn(key, value));
 }
 
-/** Эффективная тема/шрифт с учётом Pro (если подписка закончилась — откат на бесплатные) */
-export function effectiveTheme(pro) { const t = THEMES[settings.theme] ? settings.theme : 'auto'; return THEMES[t].pro && !pro ? 'auto' : t; }
-export function effectiveFont(pro) { const f = FONTS[settings.font] ? settings.font : 'sans'; return FONTS[f].pro && !pro ? 'sans' : f; }
+/** Сброс оформления чтения (без сброса онбординга и скорости Flow) */
+export function resetLook() {
+  for (const k of Object.keys(DEFAULTS)) if (k !== 'onboarded' && k !== 'wpm') settings[k] = DEFAULTS[k];
+  persist();
+  listeners.forEach((fn) => fn('*', null));
+}
+
+/** Тёмная ли сейчас тема (для auto — по системе) */
+export function isDarkTheme() {
+  const th = THEMES[settings.theme];
+  if (th.dark === null) return matchMedia('(prefers-color-scheme: dark)').matches;
+  return th.dark;
+}

@@ -1,12 +1,12 @@
 import { h, icon, sheet, toast, haptic } from './ui.js';
 import { t, nf, lang, setLang, LANGS } from './i18n.js';
 import { countWords, bionicFragment } from './bionic.js';
-import { settings, setSetting, onSettings, FONTS, effectiveTheme, effectiveFont } from './settings.js';
+import { settings, setSetting, onSettings } from './settings.js';
+import { applyLook } from './look.js';
 import { listDocs, addDoc, deleteDoc, putDoc, persist } from './db.js';
-import { initLicense, isPro, license, onLicenseChange, claim, portalUrl } from './license.js';
 import { CONFIG } from './config.js';
 import { renderReader } from './reader.js';
-import { openPaywall } from './paywall.js';
+import { supportSheet, supportBanner, maybeRemind, countOpen, openPatreon } from './support.js';
 import { importFile, ImportError, ACCEPT, MAX_FILE_MB, textToBook, htmlToBook, sanitizeBook } from './importers/index.js';
 
 const root = document.getElementById('app');
@@ -15,24 +15,11 @@ let deferredInstall = null;
 
 const ctx = {
   go: (hash) => { if (location.hash === hash) route(); else location.hash = hash; },
-  paywall: (opts) => openPaywall(opts),
+  supportReminder: (trigger) => maybeRemind(trigger),
 };
 
 // ---------------- Оформление ----------------
-function applyLook() {
-  const r = document.documentElement;
-  const theme = effectiveTheme(isPro());
-  r.dataset.theme = theme;
-  r.style.setProperty('--rd-size', settings.fontSize + 'px');
-  r.style.setProperty('--rd-lh', settings.lineHeight);
-  r.style.setProperty('--rd-font', FONTS[effectiveFont(isPro())].css);
-  r.style.setProperty('--rd-dim', String(settings.bionic ? 1 - settings.dimRest : 1));
-  const meta = document.querySelector('meta[name="theme-color"]');
-  const bg = getComputedStyle(r).getPropertyValue('--bg').trim();
-  if (meta && bg) meta.setAttribute('content', bg);
-}
 onSettings(applyLook);
-onLicenseChange(() => { applyLook(); if (!location.hash.startsWith('#/read')) route({ silent: true }); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyLook);
 
 // ---------------- Документы ----------------
@@ -49,18 +36,6 @@ function makeDoc(book) {
     },
     content: { chapters: book.chapters },
   };
-}
-
-async function userDocCount() {
-  return (await listDocs()).filter((d) => !d.sample).length;
-}
-
-/** Проверка бесплатного лимита перед добавлением */
-async function canAdd() {
-  if (isPro()) return true;
-  if ((await userDocCount()) < CONFIG.freeLimit) return true;
-  openPaywall({ reason: 'limit' });
-  return false;
 }
 
 async function saveBook(book, open = true) {
@@ -93,7 +68,6 @@ async function seedSample() {
 // ---------------- Библиотека ----------------
 async function renderLibrary() {
   const docs = await listDocs();
-  const pro = isPro();
   const used = docs.filter((d) => !d.sample).length;
   let query = '';
 
@@ -109,8 +83,7 @@ async function renderLibrary() {
   const header = h('header', { class: 'lib-bar' },
     h('button', { class: 'icon-btn', 'aria-label': t('settings'), onClick: () => ctx.go('#/settings') }, icon('gear')),
     h('h1', { text: t('library') }),
-    pro ? h('span', { class: 'pro-tag', text: 'PRO' })
-      : h('button', { class: 'pill', onClick: () => openPaywall() }, icon('crown', 16), t('pro')));
+    h('button', { class: 'pill', onClick: supportSheet, 'aria-label': t('supportBtn') }, icon('heart', 16), t('support')));
 
   const search = docs.length > 3 ? h('label', { class: 'search' }, icon('search', 18),
     h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), onInput: (e) => { query = e.target.value; paintList(); } })) : null;
@@ -122,7 +95,7 @@ async function renderLibrary() {
         h('button', { class: 'btn primary', onClick: addMenu }, t('addFirst')))
     : h('div', {},
         cont ? continueCard(cont) : null,
-        !pro ? limitBanner(used) : null,
+        supportBanner(),
         list);
 
   const fab = h('button', { class: 'fab', onClick: addMenu }, icon('plus'), h('span', { text: t('add') }));
@@ -174,14 +147,6 @@ function continueCard(d) {
     h('small', { text: t('aboutMinLeft', { n: nf(minutes) }) }));
 }
 
-function limitBanner(used) {
-  const pct = Math.min(1, used / CONFIG.freeLimit);
-  return h('button', { class: 'limit', onClick: () => openPaywall({ reason: used >= CONFIG.freeLimit ? 'limit' : 'generic' }) },
-    h('span', { class: 'ring', style: { '--p': pct } }),
-    h('span', { class: 'limit-text' }, h('strong', { text: t('limitUsed', { used: Math.min(used, CONFIG.freeLimit), limit: CONFIG.freeLimit }) }), h('small', { text: t('limitSub') })),
-    h('span', { class: 'chev', text: '›' }));
-}
-
 function installCta() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   if (standalone || localStorage.getItem('fixa.installDismissed')) return null;
@@ -201,27 +166,23 @@ const IS_IOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platf
 function addMenu() {
   haptic();
   // Лимит проверяем заранее: Safari открывает выбор файла только синхронно по нажатию
-  let allowed = isPro();
-  if (!allowed) userDocCount().then((n) => { allowed = n < CONFIG.freeLimit; });
   // На iOS фильтр accept скрывает FB2/EPUB (у них нет системного типа), поэтому там его не задаём
   const fileInput = h('input', { type: 'file', class: 'visually-hidden', accept: IS_IOS ? null : ACCEPT, tabindex: '-1',
     onChange: (e) => { const f = e.target.files?.[0]; s.close(); if (f) importFromFile(f); } });
   const fileItem = h('label', { class: 'menu-item', role: 'button', tabindex: '0',
     onClick: (e) => {
       if (e.target === fileInput) return;
-      if (!allowed) { e.preventDefault(); s.close(); setTimeout(() => openPaywall({ reason: 'limit' }), 200); }
     },
     onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } } },
     icon('book'), h('span', {}, t('addFile'), h('small', { text: 'EPUB · FB2 · PDF · DOCX · TXT' })), fileInput);
   const s = sheet(h('div', { class: 'menu' },
     h('h3', { class: 'sheet-title', text: t('add') }),
     fileItem,
-    h('button', { class: 'menu-item', onClick: async () => { s.close(); if (await canAdd()) composeSheet(); } }, icon('pen'), t('addPaste')),
-    h('button', { class: 'menu-item', onClick: () => { s.close(); if (!isPro()) return openPaywall({ feature: t('linkImport') }); linkSheet(); } }, icon('link'), h('span', {}, t('addLink'), !isPro() ? h('em', { class: 'badge', text: 'PRO' }) : null))));
+    h('button', { class: 'menu-item', onClick: () => { s.close(); composeSheet(); } }, icon('pen'), t('addPaste')),
+    h('button', { class: 'menu-item', onClick: () => { s.close(); linkSheet(); } }, icon('link'), t('addLink'))));
 }
 
 async function importFromFile(file) {
-  if (!(await canAdd())) return;
   const overlay = h('div', { class: 'busy', role: 'status' }, h('div', { class: 'spinner' }), h('span', { text: t('importing') }));
   document.body.append(overlay);
   try {
@@ -267,10 +228,9 @@ function linkSheet(prefill = '') {
     let url = input.value.trim();
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
     try { new URL(url); } catch { status.textContent = t('emptyFile'); return; }
-    if (!(await canAdd())) return;
     go.disabled = true; status.textContent = t('importing');
     try {
-      const res = await fetch('/api/fetch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, token: license().token }) });
+      const res = await fetch('/api/fetch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'error');
       const book = htmlToBook(String(data.html || ''), new URL(url).hostname);
@@ -291,32 +251,14 @@ function alertSheet(title, text) {
 }
 
 // ---------------- Настройки ----------------
-function settingsSheet(openRestore = false) {
-  const lic = license();
-  const restoreInput = h('input', { class: 'input', placeholder: 'txn_…', autocomplete: 'off', spellcheck: 'false', maxlength: 40 });
-  const restoreStatus = h('p', { class: 'muted small', text: t('restoreHint') });
-  const restoreBox = h('div', { class: 'restore', hidden: !openRestore },
-    restoreStatus, h('div', { class: 'row' }, restoreInput, h('button', { class: 'btn', onClick: async (e) => {
-      e.target.disabled = true;
-      try { await claim(restoreInput.value, 1); toast(t('restored')); s.close(); }
-      catch (err) { restoreStatus.textContent = err.message; }
-      finally { e.target.disabled = false; }
-    } }, t('restoreBtn'))));
-
+function settingsSheet() {
   const langSel = h('select', { class: 'input', 'aria-label': t('language'), onChange: (e) => { setLang(e.target.value); s.close(); route(); } },
     Object.entries(LANGS).map(([k, v]) => h('option', { value: k, selected: k === lang }, v)));
 
   const body = h('div', { class: 'settings' },
     h('h3', { class: 'sheet-title', text: t('settings') }),
-    h('section', { class: 'group' },
-      lic.pro
-        ? h('div', { class: 'group-row pro-row' }, icon('crown'), h('span', { text: t('proActive') + (lic.plan ? ` · ${t(lic.plan)}` : '') }))
-        : h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => openPaywall(), 200); } }, icon('crown'), h('strong', { text: t('upgrade') }), h('span', { class: 'chev', text: '›' })),
-      lic.pro && lic.plan !== 'lifetime' ? h('button', { class: 'group-row', onClick: async () => {
-        try { const url = await portalUrl(); if (url) location.href = url; } catch (e) { toast(e.message); }
-      } }, t('manageSub'), h('span', { class: 'chev', text: '›' })) : null,
-      h('button', { class: 'group-row', onClick: () => { restoreBox.hidden = !restoreBox.hidden; } }, t('restore'), h('span', { class: 'chev', text: '›' })),
-      restoreBox),
+    h('section', { class: 'group support-group' },
+      h('button', { class: 'group-row', onClick: openPatreon }, icon('heart'), h('span', {}, h('strong', { text: t('supportBtn') }), h('small', { class: 'block muted', text: t('supportShort') })), h('span', { class: 'chev', text: '›' }))),
     h('section', { class: 'group' },
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./appearance.js').then((m) => m.appearanceSheet(ctx)), 200); } }, icon('textsize'), t('appearance'), h('span', { class: 'chev', text: '›' })),
       h('label', { class: 'group-row' }, h('span', { text: t('language') }), langSel)),
@@ -324,10 +266,9 @@ function settingsSheet(openRestore = false) {
       h('a', { class: 'group-row', href: 'mailto:' + CONFIG.supportEmail }, t('contact')),
       h('a', { class: 'group-row', href: CONFIG.privacyUrl, target: '_blank', rel: 'noopener' }, t('privacy')),
       h('a', { class: 'group-row', href: CONFIG.termsUrl, target: '_blank', rel: 'noopener' }, t('terms'))),
-    h('p', { class: 'muted small center', text: 'Fixa · v1.0' }));
+    h('p', { class: 'muted small center', text: 'Fixa · v1.1 · ' + t('freeForever') }));
 
   const s = sheet(body, { tall: true, onClose: () => { if (location.hash.startsWith('#/settings')) history.replaceState(null, '', '#/'); } });
-  if (openRestore) setTimeout(() => restoreInput.focus(), 250);
 }
 
 // ---------------- Онбординг ----------------
@@ -379,7 +320,7 @@ function onboarding() {
   function finish() {
     setSetting('onboarded', true);
     el.classList.add('closing');
-    setTimeout(() => { el.remove(); if (!isPro()) openPaywall(); }, 250);
+    setTimeout(() => el.remove(), 250);
   }
   paint();
 }
@@ -394,8 +335,7 @@ async function route(opts = {}) {
   if (m) { cleanup = await renderReader(root, m[1], ctx); return; }
   cleanup = await renderLibrary();
   if (opts.silent) return;
-  if (hash === '#/settings') settingsSheet(false);
-  if (hash === '#/settings/restore') settingsSheet(true);
+  if (hash.startsWith('#/settings')) settingsSheet();
 }
 
 // ---------------- Share Target (Android) ----------------
@@ -407,9 +347,9 @@ async function handleShare() {
   const url = q.get('url') || (/^https?:\/\/\S+$/.test(text.trim()) ? text.trim() : '');
   history.replaceState(null, '', '/#/');
   if (url && (!text || text.trim() === url)) {
-    if (isPro()) linkSheet(url); else openPaywall({ feature: t('linkImport') });
+    linkSheet(url);
   } else if (text) {
-    if (await canAdd()) composeSheet({ title, text });
+    composeSheet({ title, text });
   }
 }
 
@@ -420,11 +360,12 @@ window.addEventListener('offline', () => toast(t('offline')));
 
 (async function start() {
   document.documentElement.lang = lang;
-  await initLicense();
   applyLook();
   await seedSample();
   await route();
+  const opens = countOpen();
   if (!settings.onboarded) onboarding();
+  else if (opens > 1) maybeRemind('open');
   handleShare();
   // Открытие файлов из системы (установленное PWA на Android/ПК)
   if ('launchQueue' in window) {
@@ -436,6 +377,5 @@ window.addEventListener('offline', () => toast(t('offline')));
   const secure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   if ('serviceWorker' in navigator && secure) navigator.serviceWorker.register('/sw.js').catch(() => {});
   // Обновляем статус подписки при возвращении в приложение
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && license().token) initLicense(); });
 })();
 

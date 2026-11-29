@@ -1,7 +1,7 @@
-// POST /api/fetch { url, token } → { html, url }
-// Загружает статью для импорта по ссылке. Только для Pro (иначе это был бы открытый прокси).
+// POST /api/fetch { url } → { html, url }
+// Загружает статью для импорта по ссылке. Ограничен: только наш Origin, лимит частоты, только HTML до 3 МБ.
 // Защита от SSRF: только http(s), стандартные порты, без IP-адресов и внутренних имён, повторная проверка при редиректах.
-import { handler, readJson, json, HttpError, rateLimit, verifyToken } from '../../server/lib.js';
+import { handler, readJson, json, HttpError, rateLimit } from '../../server/lib.js';
 
 const MAX_BYTES = 3 * 1024 * 1024;
 const MAX_REDIRECTS = 4;
@@ -25,10 +25,8 @@ export function checkUrl(raw) {
 }
 
 export const onRequestPost = handler(async ({ request, env }) => {
-  rateLimit(request, 'fetch', 20);
-  const { url, token } = await readJson(request);
-  const lic = await verifyToken(env, token);
-  if (!lic || lic.exp < Date.now()) throw new HttpError(402, 'Pro required');
+  rateLimit(request, 'fetch', 10);
+  const { url } = await readJson(request);
   if (typeof url !== 'string' || url.length > 2048) throw new HttpError(400, 'Invalid URL');
 
   let target = checkUrl(url);

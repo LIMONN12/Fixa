@@ -1,8 +1,7 @@
 import { h, icon, haptic } from './ui.js';
 import { t, nf } from './i18n.js';
 import { orpIndex } from './bionic.js';
-import { settings, setSetting, FONTS, effectiveFont } from './settings.js';
-import { isPro } from './license.js';
+import { settings, setSetting, FONTS } from './settings.js';
 
 /** Flow-режим (RSVP): слова по одному, буква фокуса всегда в центре */
 export function openFlow(words, onClose) {
@@ -12,7 +11,7 @@ export function openFlow(words, onClose) {
   const left = h('span', { class: 'fl-left' });
   const pivot = h('span', { class: 'fl-pivot' });
   const right = h('span', { class: 'fl-right' });
-  const word = h('div', { class: 'fl-word', style: { fontFamily: FONTS[effectiveFont(isPro())].css } }, left, pivot, right);
+  const word = h('div', { class: 'fl-word', style: { fontFamily: (FONTS[settings.font] || FONTS.serif).css } }, left, pivot, right);
   const stage = h('div', { class: 'fl-stage', onClick: toggle }, h('div', { class: 'fl-tick' }), word, h('div', { class: 'fl-tick' }));
   const timeEl = h('span', { class: 'fl-time' });
   const playBtn = h('button', { class: 'fl-play', 'aria-label': 'Play', onClick: toggle }, icon('play', 30));

@@ -1,15 +1,7 @@
-// Точка входа Cloudflare Workers: /api/* → серверные функции, остальное → статика из public/
-import { onRequestPost as claim } from './functions/api/license/claim.js';
-import { onRequestPost as refresh } from './functions/api/license/refresh.js';
-import { onRequestPost as portal } from './functions/api/license/portal.js';
+// Точка входа Cloudflare Workers: /api/fetch → импорт статьи, остальное → статика из public/
 import { onRequestPost as fetchPage } from './functions/api/fetch.js';
 
-const routes = {
-  '/api/license/claim': claim,
-  '/api/license/refresh': refresh,
-  '/api/license/portal': portal,
-  '/api/fetch': fetchPage,
-};
+const routes = { '/api/fetch': fetchPage };
 
 export default {
   async fetch(request, env, ctx) {

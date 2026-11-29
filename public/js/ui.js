@@ -49,6 +49,9 @@ const ICONS = {
   download: 'M12 3v12M7 10l5 5 5-5M5 21h14',
   bolt: 'M13 2 3 14h9l-1 8 10-12h-9l1-8Z',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3',
+  heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8Z',
+  sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
+  reset: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
 };
 
 export function icon(name, size = 22) {
@@ -65,8 +68,8 @@ export function icon(name, size = 22) {
 }
 
 /** Нижний лист (bottom sheet) на базе <dialog> */
-export function sheet(content, { onClose, tall = false, label } = {}) {
-  const dlg = h('dialog', { class: 'sheet' + (tall ? ' tall' : ''), 'aria-label': label || null });
+export function sheet(content, { onClose, tall = false, peek = false, label } = {}) {
+  const dlg = h('dialog', { class: 'sheet' + (tall ? ' tall' : '') + (peek ? ' peek' : ''), 'aria-label': label || null });
   const panel = h('div', { class: 'sheet-panel' }, h('div', { class: 'grabber' }), content);
   dlg.append(panel);
   dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });

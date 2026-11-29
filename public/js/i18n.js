@@ -1,6 +1,7 @@
 // Простая локализация: en / ru / uk. Язык выбирается по браузеру, можно сменить в настройках.
 const dict = {
   en: {
+    support: 'Support', supportTitle: 'Enjoying Fixa?', supportText: 'Fixa is free, with no ads and no limits. If it helps you read more, you can support its development on Patreon — every bit keeps the app alive.', supportBtn: 'Support on Patreon', supportShort: 'Fixa is free and ad-free — help keep it that way', freeForever: 'Free forever', later: 'Maybe later', pageOf: '{a} of {b}', pageTurn: 'Page turn', turnSlide: 'Slide', turnCurl: 'Curl', turnScroll: 'Scroll', brightness: 'Brightness', background: 'Background', anchorWeight: 'Anchor weight', wMedium: 'Medium', wBold: 'Bold', wHeavy: 'Heavy', margins: 'Margins', narrow: 'Narrow', normal: 'Normal', wide: 'Wide', align: 'Alignment', alignLeft: 'Left', alignJustify: 'Justified', paraSpacing: 'Paragraph spacing', letterSpacing: 'Character spacing', wordSpacing: 'Word spacing', hyphens: 'Hyphenation', layout: 'Layout', resetLook: 'Reset to defaults',
     library: 'Library', search: 'Search your texts', add: 'Add text', addPaste: 'Write or paste',
     addFile: 'Open book or file', addLink: 'From web link', settings: 'Settings', pro: 'Pro',
     continueReading: 'Continue reading', minLeft: '{n} min left', aboutMinLeft: 'About {n} min left',
@@ -36,7 +37,7 @@ const dict = {
     obTitle1: 'Read faster,\nnaturally', obText1: 'Fixa highlights the beginning of each word so your eyes jump from anchor to anchor.',
     obTitle2: 'Tune it to\nyour brain', obText2: 'Everyone reads differently. Find the fixation that feels effortless.',
     obTitle3: 'Read\nanything', obText3: 'EPUB, FB2 and PDF books, Word files, articles and notes.',
-    obRow1: 'Install to your home screen', obRow2: 'EPUB, FB2, PDF, DOCX, TXT', obRow3: 'Works offline', obRow4: 'Flow mode up to 900 wpm',
+    obRow1: 'Install to your home screen', obRow2: 'EPUB, FB2, PDF, DOCX, TXT', obRow3: 'Works offline', obRow4: 'Page turning like a real book',
     startReading: 'Start reading', sample: 'Bold anchors guide your eyes through the line, and your brain quietly fills in the rest of every word.',
     tooBig: 'This file is too large (max {n} MB).', unsupported: 'This file type isn’t supported yet.',
     emptyFile: 'No readable text was found.', drm: 'This book is DRM-protected and can’t be opened.',
@@ -44,6 +45,7 @@ const dict = {
     trialN: '{n}-day free trial', prevChapter: 'Previous chapter', favorite: 'Add to favorites', unfavorite: 'Remove from favorites', by: 'by {a}', storageWarn: 'Storage is almost full on this device.',
   },
   ru: {
+    support: 'Поддержать', supportTitle: 'Нравится Fixa?', supportText: 'Fixa бесплатна, без рекламы и ограничений. Если она помогает вам читать больше, поддержите разработку на Patreon — так приложение будет жить и развиваться.', supportBtn: 'Поддержать на Patreon', supportShort: 'Fixa бесплатна и без рекламы — помогите ей оставаться такой', freeForever: 'Бесплатно навсегда', later: 'Позже', pageOf: '{a} из {b}', pageTurn: 'Перелистывание', turnSlide: 'Сдвиг', turnCurl: 'Страница', turnScroll: 'Лента', brightness: 'Яркость', background: 'Фон', anchorWeight: 'Жирность выделения', wMedium: 'Средне', wBold: 'Жирно', wHeavy: 'Очень', margins: 'Поля', narrow: 'Узкие', normal: 'Обычные', wide: 'Широкие', align: 'Выравнивание', alignLeft: 'По левому', alignJustify: 'По ширине', paraSpacing: 'Между абзацами', letterSpacing: 'Между буквами', wordSpacing: 'Между словами', hyphens: 'Переносы слов', layout: 'Макет', resetLook: 'Сбросить настройки',
     library: 'Библиотека', search: 'Поиск по текстам', add: 'Добавить', addPaste: 'Написать или вставить',
     addFile: 'Открыть книгу или файл', addLink: 'По ссылке', settings: 'Настройки', pro: 'Pro',
     continueReading: 'Продолжить чтение', minLeft: 'осталось {n} мин', aboutMinLeft: 'Осталось примерно {n} мин',
@@ -79,7 +81,7 @@ const dict = {
     obTitle1: 'Читайте быстрее,\nестественно', obText1: 'Fixa выделяет начало каждого слова — глаза прыгают от опоры к опоре.',
     obTitle2: 'Настройте\nпод себя', obText2: 'Все читают по-разному. Найдите выделение, с которым легко.',
     obTitle3: 'Читайте\nчто угодно', obText3: 'Книги EPUB, FB2 и PDF, файлы Word, статьи и заметки.',
-    obRow1: 'Установка на экран «Домой»', obRow2: 'EPUB, FB2, PDF, DOCX, TXT', obRow3: 'Работает без интернета', obRow4: 'Flow-режим до 900 слов/мин',
+    obRow1: 'Установка на экран «Домой»', obRow2: 'EPUB, FB2, PDF, DOCX, TXT', obRow3: 'Работает без интернета', obRow4: 'Перелистывание как в настоящей книге',
     startReading: 'Начать чтение', sample: 'Жирные опоры ведут взгляд по строке, а мозг сам достраивает окончание каждого слова.',
     tooBig: 'Файл слишком большой (максимум {n} МБ).', unsupported: 'Этот формат пока не поддерживается.',
     emptyFile: 'Не найден текст для чтения.', drm: 'Книга защищена DRM и не может быть открыта.',
@@ -87,6 +89,7 @@ const dict = {
     trialN: '{n} дней бесплатно', prevChapter: 'Предыдущая глава', favorite: 'В избранное', unfavorite: 'Убрать из избранного', by: '{a}', storageWarn: 'На устройстве почти закончилось место.',
   },
   uk: {
+    support: 'Підтримати', supportTitle: 'Подобається Fixa?', supportText: 'Fixa безкоштовна, без реклами та обмежень. Якщо вона допомагає вам читати більше, підтримайте розробку на Patreon — так застосунок житиме й розвиватиметься.', supportBtn: 'Підтримати на Patreon', supportShort: 'Fixa безкоштовна й без реклами — допоможіть їй такою лишатися', freeForever: 'Безкоштовно назавжди', later: 'Пізніше', pageOf: '{a} з {b}', pageTurn: 'Гортання', turnSlide: 'Зсув', turnCurl: 'Сторінка', turnScroll: 'Стрічка', brightness: 'Яскравість', background: 'Фон', anchorWeight: 'Жирність виділення', wMedium: 'Середньо', wBold: 'Жирно', wHeavy: 'Дуже', margins: 'Поля', narrow: 'Вузькі', normal: 'Звичайні', wide: 'Широкі', align: 'Вирівнювання', alignLeft: 'Ліворуч', alignJustify: 'За шириною', paraSpacing: 'Між абзацами', letterSpacing: 'Між літерами', wordSpacing: 'Між словами', hyphens: 'Перенесення слів', layout: 'Макет', resetLook: 'Скинути налаштування',
     library: 'Бібліотека', search: 'Пошук у текстах', add: 'Додати', addPaste: 'Написати або вставити',
     addFile: 'Відкрити книгу або файл', addLink: 'За посиланням', settings: 'Налаштування', pro: 'Pro',
     continueReading: 'Продовжити читання', minLeft: 'лишилось {n} хв', aboutMinLeft: 'Лишилось приблизно {n} хв',
@@ -122,7 +125,7 @@ const dict = {
     obTitle1: 'Читайте швидше,\nприродно', obText1: 'Fixa виділяє початок кожного слова — очі стрибають від опори до опори.',
     obTitle2: 'Налаштуйте\nпід себе', obText2: 'Усі читають по-різному. Знайдіть виділення, з яким легко.',
     obTitle3: 'Читайте\nбудь-що', obText3: 'Книги EPUB, FB2 і PDF, файли Word, статті та нотатки.',
-    obRow1: 'Встановлення на початковий екран', obRow2: 'EPUB, FB2, PDF, DOCX, TXT', obRow3: 'Працює без інтернету', obRow4: 'Flow-режим до 900 слів/хв',
+    obRow1: 'Встановлення на початковий екран', obRow2: 'EPUB, FB2, PDF, DOCX, TXT', obRow3: 'Працює без інтернету', obRow4: 'Гортання як у справжній книжці',
     startReading: 'Почати читання', sample: 'Жирні опори ведуть погляд рядком, а мозок сам добудовує закінчення кожного слова.',
     tooBig: 'Файл завеликий (максимум {n} МБ).', unsupported: 'Цей формат поки не підтримується.',
     emptyFile: 'Не знайдено тексту для читання.', drm: 'Книга захищена DRM і не може бути відкрита.',

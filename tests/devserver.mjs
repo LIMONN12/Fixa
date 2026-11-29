@@ -2,7 +2,7 @@
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { join, extname, normalize } from 'node:path';
-import { installMockPaddle, testEnv, PRICES } from './mockpaddle.mjs';
+import { installMockWeb } from './mockweb.mjs';
 
 const ROOT = new URL('../public/', import.meta.url).pathname;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -20,13 +20,10 @@ function parseHeaders(txt) {
 }
 
 export async function startServer(port = 0) {
-  installMockPaddle();
-  const { env, pub } = await testEnv();
+  installMockWeb();
+  const env = {};
   const rules = parseHeaders(await readFile(join(ROOT, '_headers'), 'utf8'));
   const routes = {
-    '/api/license/claim': (await import('../functions/api/license/claim.js')).onRequestPost,
-    '/api/license/refresh': (await import('../functions/api/license/refresh.js')).onRequestPost,
-    '/api/license/portal': (await import('../functions/api/license/portal.js')).onRequestPost,
     '/api/fetch': (await import('../functions/api/fetch.js')).onRequestPost,
   };
 
@@ -49,15 +46,6 @@ export async function startServer(port = 0) {
       let data;
       try { if (!(await stat(file)).isFile()) throw 0; data = await readFile(file); }
       catch { res.writeHead(404); return res.end('Not found'); }
-      if (path === '/js/config.js') {
-        // В тестах подставляем тестовые ключи и цены
-        data = Buffer.from(String(data)
-          .replace("clientToken: ''", "clientToken: 'test_dummy'")
-          .replace("yearly: '', // pri_…", `yearly: '${PRICES.yearly}',`)
-          .replace("monthly: '', // pri_…", `monthly: '${PRICES.monthly}',`)
-          .replace("lifetime: '', // pri_…", `lifetime: '${PRICES.lifetime}',`)
-          .replace('licensePublicKey: null', 'licensePublicKey: ' + JSON.stringify(pub)));
-      }
       const headers = { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' };
       for (const r of rules) {
         const re = new RegExp('^' + r.path.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
