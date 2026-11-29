@@ -1,0 +1,12 @@
+{
+  "name": "fixa-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "keys": "node tools/genkeys.mjs",
+    "dev": "node tests/devserver.mjs",
+    "test": "node --test tests/server.test.mjs && node tests/e2e.mjs",
+    "deploy": "npx wrangler pages deploy public --project-name fixa"
+  }
+}

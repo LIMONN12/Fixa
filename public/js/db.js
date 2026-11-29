@@ -1,0 +1,68 @@
+// Хранилище библиотеки в IndexedDB (всё остаётся на устройстве пользователя).
+const DB_NAME = 'fixa';
+const VERSION = 1;
+let dbp;
+
+function open() {
+  if (dbp) return dbp;
+  dbp = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('docs')) db.createObjectStore('docs', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('content')) db.createObjectStore('content', { keyPath: 'id' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbp;
+}
+
+function tx(stores, mode, fn) {
+  return open().then((db) => new Promise((resolve, reject) => {
+    const t = db.transaction(stores, mode);
+    let result;
+    Promise.resolve(fn(t)).then((r) => { result = r; });
+    t.oncomplete = () => resolve(result);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error || new Error('Transaction aborted'));
+  }));
+}
+
+const req2p = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+
+export async function listDocs() {
+  const docs = await tx(['docs'], 'readonly', (t) => req2p(t.objectStore('docs').getAll()));
+  return docs.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export function getDoc(id) {
+  return tx(['docs'], 'readonly', (t) => req2p(t.objectStore('docs').get(id)));
+}
+
+export function getContent(id) {
+  return tx(['content'], 'readonly', (t) => req2p(t.objectStore('content').get(id)));
+}
+
+export function putDoc(doc) {
+  return tx(['docs'], 'readwrite', (t) => { t.objectStore('docs').put(doc); });
+}
+
+export function addDoc(doc, content) {
+  return tx(['docs', 'content'], 'readwrite', (t) => {
+    t.objectStore('docs').put(doc);
+    t.objectStore('content').put({ id: doc.id, ...content });
+  });
+}
+
+export function deleteDoc(id) {
+  return tx(['docs', 'content'], 'readwrite', (t) => {
+    t.objectStore('docs').delete(id);
+    t.objectStore('content').delete(id);
+  });
+}
+
+/** Просим браузер не удалять данные при нехватке места */
+export async function persist() {
+  try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch {}
+}

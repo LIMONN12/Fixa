@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+<description><title-info><author><first-name>Лев</first-name><last-name>Толстой</last-name></author><book-title>Детство</book-title><lang>ru</lang></title-info></description>
+<body><title><p>Детство</p></title>
+<section><title><p>I</p><p>Учитель Карл Иваныч</p></title><p>12-го августа 18.., ровно в третий день после дня моего рождения, в который мне минуло десять лет.</p><p>Карл Иваныч разбудил меня в семь часов утра.</p></section>
+<section><title><p>II</p><p>Maman</p></title><p>Матушка сидела в гостиной и разливала чай.</p><poem><stanza><v>Строка стиха первая</v><v>Строка стиха вторая</v></stanza></poem></section>
+</body>
+<body name="notes"><section id="n1"><p>Примечание, которое не должно попасть в текст.</p></section></body>
+</FictionBook>
