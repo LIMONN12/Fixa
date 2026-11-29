@@ -1,6 +1,7 @@
 import { h, icon, haptic } from './ui.js';
 import { t, nf } from './i18n.js';
-import { orpOf } from './bionic.js';
+import { orpOf, INVISIBLE } from './bionic.js';
+import { syncThemeColor } from './look.js';
 import { settings, setSetting, FONTS } from './settings.js';
 
 /** Flow-режим (RSVP): слова по одному, буква фокуса всегда в центре */
@@ -33,11 +34,11 @@ export function openFlow(words, onClose, { ends = new Set() } = {}) {
         h('button', { class: 'icon-btn', 'aria-label': '+10', onClick: () => step(10) }, icon('forward'))),
       wpmLabel, wpm));
   document.body.append(el);
-  requestAnimationFrame(() => el.classList.add('open'));
+  requestAnimationFrame(() => { el.classList.add('open'); syncThemeColor(); });
 
   const BASE = () => Math.min(56, Math.max(34, window.innerWidth * 0.11));
   function show() {
-    const w = words[i] || '';
+    const w = (words[i] || '').replace(INVISIBLE, '');
     const chars = Array.from(w);
     const o = Math.min(orpOf(w), Math.max(0, chars.length - 1));
     left.textContent = chars.slice(0, o).join('');
@@ -101,7 +102,7 @@ export function openFlow(words, onClose, { ends = new Set() } = {}) {
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', onResize);
     el.classList.remove('open');
-    setTimeout(() => el.remove(), 200);
+    setTimeout(() => { el.remove(); syncThemeColor(); }, 200);
     onClose?.(i);
   }
 

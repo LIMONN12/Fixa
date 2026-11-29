@@ -40,7 +40,9 @@ export function appearanceSheet() {
   // Фон
   const themes = h('div', { class: 'swatches' }, Object.entries(THEMES).map(([k, th]) =>
     h('button', { class: 'swatch-btn', dataset: { k }, 'aria-label': th.label, onClick: () => { setSetting('theme', k); haptic(); } },
-      h('span', { class: 'swatch swatch-' + k, style: th.bg ? { background: th.bg, color: `rgb(${th.fg})` } : null, text: 'Aa' }),
+      k === 'auto'
+        ? h('span', { class: 'swatch swatch-auto' }, h('span', { class: 'swatch-auto-text', text: 'Aa' }))
+        : h('span', { class: 'swatch swatch-' + k, style: th.bg ? { background: th.bg, color: `rgb(${th.fg})` } : null, text: 'Aa' }),
       h('small', { text: th.label }))));
   const bright = slider(t('brightness'), 'brightness', 0.4, 1, 0.01, '☾', '☀', (v) => Math.round(v * 100) + '%');
 

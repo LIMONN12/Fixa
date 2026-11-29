@@ -272,6 +272,21 @@ await step('Фон и яркость: тема Mint, затемнение', asyn
   await shot('07-mint');
 });
 
+await step('Цвет статус-бара (theme-color) меняется сразу вместе с темой', async () => {
+  const tc = () => page.evaluate(() => [...document.querySelectorAll('meta[name="theme-color"]')].map((m) => m.content));
+  await page.click('[aria-label="Оформление"]');
+  await page.locator('.swatch-btn[data-k="sepia"]').click();
+  await page.waitForTimeout(150);
+  let v = await tc();
+  assert(v.length === 1 && v[0] === '#f6eddb', 'sepia: ' + v);
+  await page.locator('.swatch-btn[data-k="oled"]').click();
+  await page.waitForTimeout(150);
+  v = await tc();
+  assert(v.length === 1 && v[0] === '#000000', 'oled: ' + v);
+  await page.locator('.swatch-btn[data-k="mint"]').click();
+  await closeSheets();
+});
+
 await step('Тёмная тема Night и сброс настроек', async () => {
   await page.click('[aria-label="Оформление"]');
   await page.locator('.swatch-btn[data-k="night"]').click();
@@ -400,7 +415,7 @@ await step('Flow: длинное слово помещается, буква ф�
   await page.goto(url + '/#/');
   await page.locator('.fab').click();
   await page.locator('.menu-item').nth(1).click();
-  await page.fill('dialog textarea', 'Достопримечательностьвысокопревосходительство и «цитата» — тире.');
+  await page.fill('dialog textarea', 'Достопримечательностьвысокопревосходительство и раз\u00ADры\u00ADвав\u00ADшие «цитата» — тире.');
   await page.click('dialog .btn.primary');
   await page.waitForSelector('.pg-pages p');
   await page.click('[aria-label="Flow-режим"]');
@@ -414,6 +429,15 @@ await step('Flow: длинное слово помещается, буква ф�
   await shot('16-flow-long');
   assert(m.clipL <= 1 && m.clipR <= 1, 'слово обрезано: ' + JSON.stringify(m));
   assert(Math.abs(m.center - m.mid) < 3, 'буква не по центру: ' + JSON.stringify(m));
+  // Мягкие переносы из книг не попадают в слово
+  await page.click('.fl-controls .icon-btn:last-child');
+  await page.waitForTimeout(80);
+  const soft = await page.evaluate(() => { const l = document.querySelector('.fl-left'), p = document.querySelector('.fl-pivot'), r = document.querySelector('.fl-right'); return l.textContent + '|' + p.textContent + '|' + r.textContent; });
+  // перешли на 10 слов вперёд — вернёмся и проверим слово «разрывавшие»
+  await page.click('.fl-controls .icon-btn:first-child');
+  for (let k = 0; k < 2; k++) { await page.keyboard.press('ArrowRight'); }
+  const all = await page.evaluate(() => document.querySelector('.fl-word').textContent);
+  assert(!/\u00AD/.test(soft + all), 'мягкий перенос в слове');
   // Отдельное тире склеено со словом
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(100);

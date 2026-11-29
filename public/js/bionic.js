@@ -46,6 +46,9 @@ export function bionicFragment(text, fixation, enabled = true) {
   return frag;
 }
 
+/** Невидимые символы из книг: мягкий перенос, нулевые пробелы. В Flow они дают «дыры» внутри слова */
+export const INVISIBLE = /[\u00AD\u200B-\u200D\u2060\uFEFF]/g;
+
 /** Буква фокуса с учётом пунктуации: «Привет» → считаем только буквы */
 export function orpOf(word) {
   const chars = Array.from(word);

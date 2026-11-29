@@ -2,7 +2,7 @@ import { h, icon, sheet, toast, haptic } from './ui.js';
 import { t, nf, lang, setLang, LANGS } from './i18n.js';
 import { countWords, bionicFragment } from './bionic.js';
 import { settings, setSetting, onSettings } from './settings.js';
-import { applyLook } from './look.js';
+import { applyLook, syncThemeColor } from './look.js';
 import { listDocs, addDoc, deleteDoc, putDoc, putCover, persist } from './db.js';
 import { makeThumb, forgetCover } from './covers.js';
 import { renderView, viewPicker } from './views.js';
@@ -313,8 +313,9 @@ async function route(opts = {}) {
   cleanup = () => {};
   const hash = location.hash || '#/';
   const m = /^#\/read\/([\w-]{8,64})$/.exec(hash);
-  if (m) { cleanup = await renderReader(root, m[1], ctx); return; }
+  if (m) { cleanup = await renderReader(root, m[1], ctx); syncThemeColor(); return; }
   cleanup = await renderLibrary();
+  syncThemeColor();
   if (opts.silent) return;
   if (hash.startsWith('#/settings')) settingsSheet();
 }

@@ -1,6 +1,6 @@
 import { h, icon, sheet, debounce, haptic } from './ui.js';
 import { t, nf } from './i18n.js';
-import { bionicFragment, splitWords, mergeTokens } from './bionic.js';
+import { bionicFragment, splitWords, mergeTokens, INVISIBLE } from './bionic.js';
 import { settings, setSetting, onSettings } from './settings.js';
 import { getDoc, getContent, putDoc } from './db.js';
 import { openFlow } from './flow.js';
@@ -106,7 +106,7 @@ export async function renderReader(root, id, ctx) {
     for (let ci = ch; ci < chapters.length; ci++) {
       const paras = chapters[ci].paras;
       for (let pi = ci === ch ? p : 0; pi < paras.length; pi++) {
-        for (const w of mergeTokens(splitWords(paras[pi]))) { words.push(w); map.push(ci * 1e6 + pi); }
+        for (const w of mergeTokens(splitWords(paras[pi].replace(INVISIBLE, '')))) { words.push(w); map.push(ci * 1e6 + pi); }
         if (words.length) ends.add(words.length - 1);
       }
       if (words.length > 300000) break;
