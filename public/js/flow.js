@@ -2,12 +2,15 @@ import { h, icon, haptic } from './ui.js';
 import { t, nf } from './i18n.js';
 import { orpOf, INVISIBLE } from './bionic.js';
 import { syncThemeColor } from './look.js';
+import { startSession, recordFlow } from './stats.js';
 import { settings, setSetting, FONTS } from './settings.js';
 
 /** Flow-режим (RSVP): слова по одному, буква фокуса всегда в центре */
 export function openFlow(words, onClose, { ends = new Set() } = {}) {
   if (!words.length) return;
   let i = 0, playing = false, timer = null;
+  const session = startSession({ always: () => playing });
+  let streakWords = 0, streakWpm = 0; // для рекорда: слова подряд на одной скорости
 
   const left = h('span', { class: 'fl-left' });
   const pivot = h('span', { class: 'fl-pivot' });
@@ -47,7 +50,7 @@ export function openFlow(words, onClose, { ends = new Set() } = {}) {
     fit();
     progress.value = i;
     const mins = (words.length - i) / settings.wpm;
-    timeEl.textContent = mins < 1 ? '<1 min' : t('minLeft', { n: nf(Math.ceil(mins)) });
+    timeEl.textContent = mins < 1 ? t('lessMin') : t('minLeft', { n: nf(Math.ceil(mins)) });
     wpmLabel.textContent = t('wpm', { n: settings.wpm });
   }
 
@@ -75,7 +78,12 @@ export function openFlow(words, onClose, { ends = new Set() } = {}) {
   function tick() {
     if (!playing) return;
     if (i >= words.length - 1) { setPlaying(false); return; }
-    timer = setTimeout(() => { i++; show(); tick(); }, delay(words[i], i));
+    timer = setTimeout(() => {
+      i++; show(); tick();
+      session.words(1);
+      if (streakWpm !== settings.wpm) { streakWpm = settings.wpm; streakWords = 0; }
+      if (++streakWords === 200) recordFlow(settings.wpm, 200);
+    }, delay(words[i], i));
   }
 
   function setPlaying(v) {
@@ -99,6 +107,7 @@ export function openFlow(words, onClose, { ends = new Set() } = {}) {
 
   function close() {
     setPlaying(false);
+    session.stop();
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', onResize);
     el.classList.remove('open');

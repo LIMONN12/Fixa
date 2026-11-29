@@ -1,11 +1,14 @@
 import { h, icon, sheet, toast, haptic } from './ui.js';
-import { t, nf, lang, setLang, LANGS } from './i18n.js';
+import { t, nf, pl, lang, setLang, LANGS } from './i18n.js';
 import { countWords, bionicFragment } from './bionic.js';
 import { settings, setSetting, onSettings } from './settings.js';
 import { applyLook, syncThemeColor } from './look.js';
 import { listDocs, addDoc, deleteDoc, putDoc, putCover, persist } from './db.js';
 import { makeThumb, forgetCover } from './covers.js';
 import { renderView, viewPicker } from './views.js';
+import { onStats, syncLibrary, streak } from './stats.js';
+import { goalCard, statsSheet } from './statsui.js';
+import { confetti, badgeToast } from './celebrate.js';
 import { CONFIG } from './config.js';
 import { renderReader } from './reader.js';
 import { supportSheet, supportBanner, maybeRemind, countOpen, openPatreon } from './support.js';
@@ -19,6 +22,16 @@ const ctx = {
   go: (hash) => { if (location.hash === hash) route(); else location.hash = hash; },
   supportReminder: (trigger) => maybeRemind(trigger),
 };
+
+// ---------------- Цели и достижения ----------------
+onStats((type, payload) => {
+  if (type === 'goal') {
+    confetti();
+    const n = payload?.streak || streak().current;
+    toast(t('goalReached', { n: t('streakN', { n: nf(n), d: pl(n, 'days') }) }), 3400);
+  }
+  if (type === 'badge') badgeToast(payload);
+});
 
 // ---------------- Оформление ----------------
 onSettings(applyLook);
@@ -57,7 +70,9 @@ async function saveBook(book, open = true) {
 
 async function seedSample() {
   if (localStorage.getItem('fixa.seeded')) return;
-  localStorage.setItem('fixa.seeded', '1');
+  // Флаг ставим только после сохранения: если первый запуск прервали, пример добавится в следующий раз
+  const existing = await listDocs().catch(() => []);
+  if (existing.some((d) => d.sample)) { localStorage.setItem('fixa.seeded', '1'); return; }
   const texts = {
     en: ['Welcome to Fixa', 'Fixa helps your eyes move faster. It makes the first letters of every word bold, so your brain recognizes words at a glance and fills in the rest on its own.\n\nJust read this paragraph naturally, without forcing yourself. Most people notice that their eyes jump from one bold anchor to the next.\n\nTap the Aa button to adjust the fixation strength. A lighter fixation feels calmer, a stronger one feels faster.\n\nWant to go even faster? Try Flow mode: words appear one at a time in the center of the screen, so your eyes never need to move.\n\nOpen your own books: EPUB, FB2, PDF and Word files all work, right on your device. Happy reading!'],
     ru: ['Добро пожаловать в Fixa', 'Fixa помогает глазам двигаться быстрее. Первые буквы каждого слова выделяются жирным, поэтому мозг узнаёт слово с одного взгляда и сам достраивает остальное.\n\nПросто прочитайте этот абзац как обычно, не напрягаясь. Большинство людей замечают, что взгляд прыгает от одной жирной опоры к другой.\n\nНажмите кнопку Aa, чтобы настроить силу выделения. Слабое выделение спокойнее, сильное — быстрее.\n\nХотите ещё быстрее? Попробуйте Flow-режим: слова появляются по одному в центре экрана, и глазам вообще не нужно двигаться.\n\nОткрывайте свои книги: EPUB, FB2, PDF и Word — всё работает прямо на устройстве. Приятного чтения!'],
@@ -66,12 +81,13 @@ async function seedSample() {
   const [title, body] = texts[lang] || texts.en;
   const book = textToBook(body, title);
   book.sample = true; book.source = 'sample';
-  await saveBook(book, false);
+  if (await saveBook(book, false)) localStorage.setItem('fixa.seeded', '1');
 }
 
 // ---------------- Библиотека ----------------
 async function renderLibrary() {
   const docs = await listDocs();
+  syncLibrary(docs);
   let query = '';
   const area = h('div', { class: 'lib-content' });
   const continueDoc = docs.filter((d) => d.lastOpenedAt && d.progress < 0.98).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
@@ -86,8 +102,17 @@ async function renderLibrary() {
     const items = docs.filter((d) => !q || d.title.toLowerCase().includes(q) || (d.author || '').toLowerCase().includes(q) || (d.preview || '').toLowerCase().includes(q));
     api.banner = q ? null : supportBanner();
     api.continueDoc = q ? null : continueDoc;
-    area.replaceChildren(renderView(items, api));
+    goalEl = q ? null : goalCard(() => ctx.go('#/stats'));
+    area.replaceChildren(...[goalEl, renderView(items, api)].filter(Boolean));
   };
+  let goalEl = null;
+  // Цель дня обновляется сразу (например, когда её поменяли в статистике)
+  const offStats = onStats((type) => {
+    if (type !== 'change' || !goalEl?.isConnected) return;
+    const fresh = goalCard(() => ctx.go('#/stats'));
+    goalEl.replaceWith(fresh);
+    goalEl = fresh;
+  });
 
   const header = h('header', { class: 'lib-bar' },
     h('button', { class: 'icon-btn tinted', 'aria-label': t('settings'), onClick: () => ctx.go('#/settings') }, icon('gear')),
@@ -117,7 +142,11 @@ async function renderLibrary() {
   page.addEventListener('dragover', onDrag);
   page.addEventListener('dragleave', onLeave);
   page.addEventListener('drop', onDrop);
-  return () => {};
+  // Полка считает число книг в ряду по ширине экрана — перерисовываем при повороте
+  let rt = 0, lastW = window.innerWidth;
+  const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { if (Math.abs(window.innerWidth - lastW) > 40 && docs.length) { lastW = window.innerWidth; paint(); } }, 200); };
+  window.addEventListener('resize', onResize);
+  return () => { window.removeEventListener('resize', onResize); clearTimeout(rt); offStats(); };
 }
 
 function docActions(d) {
@@ -241,13 +270,16 @@ function settingsSheet() {
     h('section', { class: 'group support-group' },
       h('button', { class: 'group-row', onClick: openPatreon }, icon('heart'), h('span', {}, h('strong', { text: t('supportBtn') }), h('small', { class: 'block muted', text: t('supportShort') })), h('span', { class: 'chev', text: '›' }))),
     h('section', { class: 'group' },
+      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/stats'), 220); } }, icon('chart'), t('statsTitle'), h('span', { class: 'chev', text: '›' })),
+      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./speedtest.js').then((m) => m.openSpeedTest(ctx)), 220); } }, icon('bolt'), t('speedTest'), h('span', { class: 'chev', text: '›' }))),
+    h('section', { class: 'group' },
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./appearance.js').then((m) => m.appearanceSheet(ctx)), 200); } }, icon('textsize'), t('appearance'), h('span', { class: 'chev', text: '›' })),
       h('label', { class: 'group-row' }, h('span', { text: t('language') }), langSel)),
     h('section', { class: 'group' },
       h('a', { class: 'group-row', href: 'mailto:' + CONFIG.supportEmail }, t('contact')),
       h('a', { class: 'group-row', href: CONFIG.privacyUrl, target: '_blank', rel: 'noopener' }, t('privacy')),
       h('a', { class: 'group-row', href: CONFIG.termsUrl, target: '_blank', rel: 'noopener' }, t('terms'))),
-    h('p', { class: 'muted small center', text: 'Fixa · v1.1 · ' + t('freeForever') }));
+    h('p', { class: 'muted small center', text: 'Fixa · v' + CONFIG.version + ' · ' + t('freeForever') }));
 
   const s = sheet(body, { tall: true, onClose: () => { if (location.hash.startsWith('#/settings')) history.replaceState(null, '', '#/'); } });
 }
@@ -265,6 +297,7 @@ function onboarding() {
   const next = h('button', { class: 'btn primary big', onClick: () => { if (page < pages.length - 1) { page++; paint(); } else finish(); } });
   const el = h('div', { class: 'onboarding', role: 'dialog', 'aria-modal': 'true' }, stage, dots, next);
   document.body.append(el);
+  syncThemeColor();
 
   function demo(kind) {
     if (kind === 'toggle') {
@@ -301,6 +334,7 @@ function onboarding() {
   function finish() {
     setSetting('onboarded', true);
     el.classList.add('closing');
+    syncThemeColor();
     setTimeout(() => el.remove(), 250);
   }
   paint();
@@ -318,6 +352,8 @@ async function route(opts = {}) {
   syncThemeColor();
   if (opts.silent) return;
   if (hash.startsWith('#/settings')) settingsSheet();
+  if (hash === '#/stats') statsSheet(ctx);
+  if (hash === '#/speedtest') import('./speedtest.js').then((m) => { history.replaceState(null, '', '#/'); m.openSpeedTest(ctx); });
 }
 
 // ---------------- Share Target (Android) ----------------

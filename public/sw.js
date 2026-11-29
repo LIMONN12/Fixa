@@ -1,10 +1,11 @@
 // Service worker: офлайн-режим. Кэшируются только файлы приложения с нашего домена.
 // ⚠️ Меняйте версию при каждом обновлении сайта — так пользователи получат свежие файлы
-const VERSION = 'fixa-v1.2.2';
+const VERSION = 'fixa-v1.3.0';
 const SHELL = [
   '/', '/index.html', '/manifest.webmanifest', '/css/app.css',
   '/js/app.js', '/js/ui.js', '/js/i18n.js', '/js/bionic.js', '/js/settings.js', '/js/db.js',
   '/js/config.js', '/js/reader.js', '/js/pager.js', '/js/look.js', '/js/support.js', '/js/covers.js', '/js/views.js', '/js/flow.js', '/js/appearance.js',
+  '/js/stats.js', '/js/statsui.js', '/js/celebrate.js', '/js/share.js', '/js/speedtest.js',
   '/js/importers/index.js', '/js/importers/zip.js', '/js/importers/extract.js', '/js/importers/epub.js',
   '/js/importers/fb2.js', '/js/importers/docx.js', '/js/importers/pdf.js',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/favicon.svg', '/icons/apple-touch-icon.png',
@@ -25,7 +26,7 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return; // Paddle и прочее — напрямую в сеть
+  if (url.origin !== self.location.origin) return; // чужие адреса — напрямую в сеть
   if (url.pathname.startsWith('/api/')) return;     // API никогда не кэшируем
 
   // Навигация: сначала сеть (свежая версия), офлайн — из кэша

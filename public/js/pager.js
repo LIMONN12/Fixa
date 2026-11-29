@@ -8,7 +8,7 @@ import { h } from './ui.js';
 const SLIDE_MS = 300;
 const EASE = 'cubic-bezier(.22,.8,.24,1)';
 
-export function createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start, mode, docLang }) {
+export function createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start, mode, docLang, onTurned, onTurnStart }) {
   const pages = h('div', { class: 'pg-pages rd-text', lang: docLang || null });
   const frame = h('div', { class: 'pg-frame' }, pages);
   const stage = h('div', { class: 'pg-stage', role: 'document', 'aria-roledescription': 'book' }, frame);
@@ -16,6 +16,7 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
 
   let ch = -1, page = 0, pageCount = 1, stride = 1, lefts = [];
   let busy = false;
+  let gen = 0; // поколение: после прыжка по оглавлению незавершённые анимации ничего не трогают
 
   // ---------- Раскладка ----------
   function build(ci) {
@@ -37,8 +38,17 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
     stride = Math.max(1, W);
     pages.style.columnWidth = Math.max(50, W - pl - pr) + 'px';
     pages.style.columnGap = (pl + pr) + 'px';
+    // Последняя страница — по последнему фрагменту последнего абзаца (а не по пустому маркеру,
+    // который мог «перескочить» на новую колонку и дать лишнюю пустую страницу)
     const end = pages.lastElementChild;
-    pageCount = Math.max(1, Math.floor((end.offsetLeft + 2) / stride) + 1);
+    let lastLeft = end.offsetLeft;
+    const lastP = end.previousElementSibling;
+    if (lastP) {
+      const rects = lastP.getClientRects();
+      const base = pages.getBoundingClientRect().left;
+      lastLeft = rects.length ? rects[rects.length - 1].left - base : lastP.offsetLeft;
+    }
+    pageCount = Math.max(1, Math.floor((lastLeft + 2) / stride) + 1);
     lefts = [...pages.querySelectorAll('p[data-p]')].map((el) => el.offsetLeft);
   }
 
@@ -91,6 +101,7 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
   function beginTurn(dir, grab) {
     if (busy || !canGo(dir)) return null;
     busy = true;
+    onTurnStart?.();
     const from = { ch, page };
     const to = targetOf(dir);
     if (mode() === 'curl') return curlTurn(dir, grab, from, to);
@@ -101,13 +112,15 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
   // ----- Сдвиг внутри главы: двигаем сами колонки, соседняя страница видна под пальцем
   function slideTurn(dir, to) {
     const W = stride;
+    const my = gen;
     let p = 0;
     const end = (commit) => {
       pages.style.transition = `transform ${SLIDE_MS}ms ${EASE}`;
       place(commit ? -dir * W : 0);
       waitTransition(pages, SLIDE_MS, () => {
+        if (my !== gen) return;
         pages.style.transition = '';
-        if (commit) { page = to.page; place(); report(); haptic(); }
+        if (commit) { page = to.page; place(); report(); haptic(); onTurned?.(1); }
         busy = false;
       });
     };
@@ -121,6 +134,7 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
   // ----- Сдвиг через границу главы: снимок страницы уезжает поверх новой
   function coverSlideTurn(dir, from, to) {
     const W = stride;
+    const my = gen;
     let snap;
     if (dir > 0) { snap = cloneFrame('pg-snap'); stage.append(snap); apply(to); }
     else { apply(to); snap = cloneFrame('pg-snap'); stage.append(snap); apply(from); }
@@ -137,9 +151,10 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
       set(commit ? 1 : 0);
       waitTransition(snap, SLIDE_MS, () => {
         snap.remove();
+        if (my !== gen) return;
         if (dir > 0 && !commit) apply(from);
         if (dir < 0 && commit) apply(to);
-        if (commit) haptic();
+        if (commit) { haptic(); onTurned?.(dir); }
         report();
         busy = false;
       });
@@ -270,10 +285,12 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
     }
 
     let raf = 0;
+    const my = gen;
     function animate(target, ms, ease, lift, done) {
       cancelAnimationFrame(raf);
       const s = { ...P }, t0 = performance.now();
       const step = (now) => {
+        if (my !== gen) { layer.remove(); return; }
         const t = Math.min(1, (now - t0) / ms);
         const e = ease(t);
         P = constrain({ x: s.x + (target.x - s.x) * e, y: s.y + (target.y - s.y) * e + lift * Math.sin(Math.PI * Math.min(1, Math.max(0, e))) });
@@ -289,9 +306,10 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
 
     function finish(commit) {
       layer.remove();
+      if (my !== gen) return;
       if (dir > 0 && !commit) apply(from);
       if (dir < 0 && commit) apply(to);
-      if (commit) haptic();
+      if (commit) { haptic(); onTurned?.(dir); }
       report();
       busy = false;
     }
@@ -400,6 +418,7 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
   }
 
   function jumpTo(ci, p = 0) {
+    gen++;
     busy = false;
     stage.querySelectorAll('.pg-snap, .pg-curl').forEach((s) => s.remove());
     pages.style.transition = '';

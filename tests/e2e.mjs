@@ -222,11 +222,16 @@ await step('Режим «Страница»: загиб листа за паль
 });
 
 await step('Клавиатура: стрелки листают', async () => {
+  const waitPage = async (want) => {
+    for (let i = 0; i < 20; i++) { if ((await pageInfo())?.page === want) return true; await page.waitForTimeout(150); }
+    return false;
+  };
   const b = (await pageInfo()).page;
-  await page.keyboard.press('ArrowRight'); await page.waitForTimeout(650);
-  assert((await pageInfo()).page === b + 1);
-  await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(650);
-  assert((await pageInfo()).page === b);
+  await page.keyboard.press('ArrowRight');
+  assert(await waitPage(b + 1), `вперёд: ${b} → ${(await pageInfo())?.page}`);
+  await page.waitForTimeout(250);
+  await page.keyboard.press('ArrowLeft');
+  assert(await waitPage(b), `назад: → ${(await pageInfo())?.page}, ждали ${b}`);
 });
 
 await step('Позиция страницы сохраняется', async () => {
@@ -338,6 +343,21 @@ await step('Flow-режим бесплатно', async () => {
   await page.waitForTimeout(300);
 });
 
+await step('Уход из книги закрывает Flow, переход закрывает тест скорости', async () => {
+  await page.click('[aria-label="Flow-режим"]');
+  await page.waitForSelector('.flow.open');
+  await page.goto(url + '/#/');
+  await page.waitForSelector('.lib-main');
+  await page.waitForTimeout(500);
+  assert(await page.locator('.flow').count() === 0, 'Flow остался открытым поверх библиотеки');
+  await page.goto(url + '/#/speedtest');
+  await page.waitForSelector('.speedtest.open');
+  await page.evaluate(() => { location.hash = '#/settings'; });
+  await page.waitForTimeout(500);
+  assert(await page.locator('.speedtest').count() === 0, 'тест остался открытым');
+  await closeSheets();
+});
+
 await step('Импорт по ссылке без подписки', async () => {
   await page.goto(url + '/#/');
   await page.locator('.fab').click();
@@ -378,7 +398,10 @@ await step('Обложки: EPUB и FB2 из файла, заглушка для
   const withImg = await page.locator('.doc-row', { hasText: 'Книга с обложкой' }).locator('.cover.has-img').count();
   const fb2Img = await page.locator('.doc-row', { hasText: 'FB2 с обложкой' }).locator('.cover.has-img').count();
   assert(withImg === 1 && fb2Img === 1, `epub ${withImg}, fb2 ${fb2Img}`);
-  const ph = await page.locator('.doc-row', { hasText: 'Длинная книга' }).locator('.cover-ph .ph-title').textContent();
+  const rows = await page.locator('.doc-row h3, .doc-row strong, .doc-title').allTextContents();
+  const phEl = page.locator('.doc-row', { hasText: 'Длинная книга' }).first().locator('.cover-ph .ph-title');
+  await phEl.waitFor({ timeout: 8000 }).catch(() => { throw new Error('нет строки «Длинная книга»: ' + rows.join(' | ')); });
+  const ph = await phEl.textContent();
   assert(ph.includes('Длинная книга'), 'заглушка без названия');
 });
 
@@ -476,10 +499,16 @@ await step('DRM, zip-бомба, неизвестный файл — понят�
   await closeSheets();
 });
 
-await step('PDF открывается', async () => {
+await step('PDF открывается, первая страница становится обложкой', async () => {
   await importFixture('book.pdf');
   await page.waitForSelector('.pg-pages p', { timeout: 15000 });
   assert((await page.textContent('.pg-pages')).includes('hyphenated word'));
+  const title = (await page.textContent('.rd-title strong')).trim();
+  await page.goto(url + '/#/');
+  await page.waitForSelector('.doc-row');
+  await page.waitForTimeout(700);
+  const n = await page.locator('.doc-row', { hasText: title }).locator('.cover.has-img').count();
+  assert(n === 1, 'у PDF нет обложки: ' + title);
 });
 
 await step('Офлайн-режим', async () => {
@@ -491,6 +520,208 @@ await step('Офлайн-режим', async () => {
   await page.waitForSelector('.doc-row', { timeout: 8000 });
   await context.setOffline(false);
 });
+
+// ---------- Статистика, цели, достижения, тест скорости (отдельный профиль) ----------
+const sctx = await browser.newContext({ viewport: { width: 440, height: 956 }, deviceScaleFactor: 2, locale: 'ru-RU', hasTouch: true, isMobile: true });
+const sp = await sctx.newPage();
+sp.on('console', (m) => { if (m.type() === 'error') consoleErrors.push('stats: ' + m.text()); });
+sp.on('pageerror', (e) => consoleErrors.push('stats pageerror: ' + e.message));
+await sp.addInitScript(() => {
+  window.__csp = [];
+  document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
+  if (localStorage.getItem('fixa.e2e')) return;
+  localStorage.setItem('fixa.e2e', '1');
+  const now = new Date();
+  const key = (n) => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const days = {};
+  days[key(4)] = { ms: 6 * 60000, words: 1500, pages: 10, flow: 0 };
+  days[key(2)] = { ms: 20 * 60000, words: 5200, pages: 41, flow: 0, met: true };
+  days[key(1)] = { ms: 16 * 60000, words: 4000, pages: 30, flow: 0, met: true };
+  days[key(0)] = { ms: 15 * 60000 - 3000, words: 3000, pages: 20, flow: 0 };
+  localStorage.setItem('fixa.stats', JSON.stringify({ v: 1, days, goalMin: 15, booksFinished: 0, unlocked: {}, tests: [], flowBest: 0, flags: {}, bestStreak: 0, librarySize: 0 }));
+  localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
+  localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
+});
+const hexToRgb = (hex) => { const n = parseInt(hex.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
+const tint = () => sp.evaluate(() => {
+  const probes = document.querySelectorAll('.tint-probe');
+  const p = probes[0];
+  const r = p?.getBoundingClientRect();
+  const cs = getComputedStyle(document.documentElement);
+  return {
+    body: getComputedStyle(document.body).backgroundColor, html: cs.backgroundColor,
+    probe: p && getComputedStyle(p).backgroundColor, probes: probes.length, top: r?.top, width: r?.width, height: r?.height,
+    meta: [...document.querySelectorAll('meta[name="theme-color"]')].map((m) => m.content),
+    bg: cs.getPropertyValue('--bg').trim(), rbg: cs.getPropertyValue('--r-bg').trim(),
+  };
+});
+const checkTint = async (which, label) => {
+  await sp.waitForTimeout(500);
+  const v = await tint();
+  const want = v[which];
+  const rgb = hexToRgb(want);
+  assert(v.meta.length === 1 && v.meta[0] === want, `${label}: meta ${v.meta} ≠ ${want}`);
+  assert(v.body === rgb && v.html === rgb, `${label}: фон body ${v.body} / html ${v.html} ≠ ${rgb}`);
+  assert(v.probes === 1 && v.probe === rgb, `${label}: проба ${v.probes} ${v.probe}`);
+  assert(v.top === 0 && v.width >= 430 && v.height >= 3, `${label}: проба не у края ${v.top} ${v.width}x${v.height}`);
+  return v;
+};
+
+await step('Цель дня в библиотеке: минуты и серия', async () => {
+  await sp.goto(url + '/#/');
+  await sp.waitForSelector('.goal-card');
+  const txt = await sp.textContent('.goal-card');
+  assert(txt.includes('14 из 15 мин'), 'цель: ' + txt);
+  assert((await sp.textContent('.goal-card-streak.on')).trim().endsWith('2'), 'серия 2');
+  await sp.screenshot({ path: SHOTS + '18-goal-card.png' });
+});
+
+await step('Время чтения засчитывается: цель выполнена, конфетти и достижения', async () => {
+  await checkTint('bg', 'библиотека');
+  await sp.click('.doc-open');
+  await sp.waitForSelector('.pg-pages p');
+  // Листаем — это активность; через ≤5 с сессия добавит время и цель будет выполнена
+  const box = await sp.locator('.pg-stage').boundingBox();
+  await sp.mouse.click(box.x + box.width * 0.9, box.y + box.height * 0.5);
+  const toast = sp.locator('.toast', { hasText: 'Цель на сегодня выполнена' });
+  await toast.waitFor({ timeout: 9000 });
+  assert((await toast.textContent()).includes('3 дня подряд'), 'серия в тосте: ' + await toast.textContent());
+  assert(await sp.locator('.confetti').count() === 1, 'нет конфетти');
+  await sp.waitForSelector('.badge-toast.show', { timeout: 4000 });
+  await sp.waitForTimeout(500);
+  await sp.screenshot({ path: SHOTS + '19-goal-celebration.png' });
+  const badge = await sp.textContent('.badge-toast');
+  assert(/Первая цель|Разгон|10 000 слов/.test(badge), 'достижение: ' + badge);
+});
+
+await step('Статус-бар iOS 26: фон body/html и проба у верхнего края совпадают с экраном', async () => {
+  await checkTint('rbg', 'читалка');
+  await sp.evaluate(() => { window.__probe = document.querySelector('.tint-probe'); });
+  // Смена темы: проба пересоздаётся новым элементом нужного цвета
+  await sp.click('[aria-label="Оформление"]');
+  await sp.locator('.swatch-btn[data-k="sepia"]').click();
+  const sep = await checkTint('rbg', 'сепия');
+  assert(sep.rbg === '#f6eddb', 'сепия: ' + sep.rbg);
+  assert(await sp.evaluate(() => !window.__probe.isConnected), 'проба не пересоздана');
+  await sp.locator('.swatch-btn[data-k="oled"]').click();
+  const oled = await checkTint('rbg', 'OLED');
+  assert(oled.rbg === '#000000', 'oled: ' + oled.rbg);
+  await sp.locator('.swatch-btn[data-k="auto"]').click();
+  await sp.keyboard.press('Escape');
+  await sp.waitForTimeout(300);
+  // Назад в библиотеку — снова цвет интерфейса
+  await sp.goto(url + '/#/');
+  await sp.waitForSelector('.goal-card');
+  await checkTint('bg', 'снова библиотека');
+});
+
+await step('Экран статистики: неделя, календарь, итоги, достижения, смена цели', async () => {
+  assert((await sp.textContent('.goal-card')).includes('Цель выполнена'), 'карточка не обновилась');
+  await sp.click('.goal-card');
+  await sp.waitForSelector('dialog .stats');
+  assert(await sp.evaluate(() => location.hash) === '#/stats', 'маршрут #/stats');
+  const min = parseInt(await sp.textContent('.stats-ring-center strong'), 10);
+  assert(min >= 15, 'минут сегодня: ' + min);
+  const streakTxt = await sp.textContent('.stats-streak strong');
+  assert(streakTxt.includes('3 дня подряд'), 'серия: ' + streakTxt);
+  assert(await sp.locator('.week-col').count() === 7, 'неделя');
+  assert(await sp.locator('.week-col.today .week-bar.met').count() === 1, 'сегодня цель отмечена');
+  assert(await sp.locator('.cal-cell').count() === 35, 'календарь 5 недель');
+  assert(await sp.locator('.cal-cell.now.l4').count() === 1, 'сегодня в календаре');
+  const got = await sp.locator('.badge-tile.got').count();
+  assert(got >= 3, 'достижений: ' + got);
+  // Высота столбца сегодняшнего дня больше нуля и меньше графика
+  const hBar = await sp.locator('.week-col.today .week-bar').evaluate((el) => el.getBoundingClientRect().height);
+  assert(hBar > 20 && hBar <= 112, 'столбец: ' + hBar);
+  await sp.screenshot({ path: SHOTS + '20-stats.png' });
+  // Тап по достижению — подсказка видна поверх листа (внутри верхнего слоя)
+  await sp.locator('.badge-tile').nth(5).click();
+  await sp.waitForTimeout(350);
+  const tip = await sp.evaluate(() => { const el = document.querySelector('dialog[open] .toast.show'); return el && el.textContent; });
+  assert(tip && tip.includes('Дочитать 5 книг'), 'подсказка достижения не видна: ' + tip);
+  await sp.locator('.goal-seg button', { hasText: '30' }).click();
+  await sp.waitForTimeout(200);
+  assert((await sp.textContent('.stats-ring-center small')).includes('30'), 'цель 30');
+  assert(await sp.locator('.goal-seg button[aria-checked="true"]').textContent() === '30');
+  await sp.locator('dialog .stats').evaluate((el) => el.closest('.sheet-panel').scrollTo(0, 99999));
+  await sp.waitForTimeout(200);
+  await sp.screenshot({ path: SHOTS + '21-stats-bottom.png' });
+});
+
+await step('Поделиться статистикой: картинка (запасной путь — скачивание)', async () => {
+  const btn = sp.locator('dialog .stats .btn.big');
+  await sp.waitForFunction(() => !document.querySelector('dialog .stats .btn.big').disabled);
+  const [dl] = await Promise.all([sp.waitForEvent('download', { timeout: 5000 }), btn.click()]);
+  assert(dl.suggestedFilename() === 'fixa-stats.png', dl.suggestedFilename());
+  const path = await dl.path();
+  const { readFile } = await import('node:fs/promises');
+  const buf = await readFile(path);
+  assert(buf.slice(1, 4).toString() === 'PNG' && buf.length > 20000, 'PNG ' + buf.length);
+  await mkdir(SHOTS, { recursive: true });
+  await (await import('node:fs/promises')).writeFile(SHOTS + '22-share-card.png', buf);
+});
+
+await step('Тест скорости: два текста, вопросы, результат, скорость для Flow', async () => {
+  await sp.evaluate(() => {
+    const orig = performance.now.bind(performance);
+    let off = 0;
+    performance.now = () => orig() + off;
+    window.__advance = (ms) => { off += ms; };
+  });
+  await sp.locator('.test-card .btn').click();
+  await sp.waitForSelector('.speedtest.open');
+  await checkTint('rbg', 'тест скорости');
+  await sp.locator('.st-intro .btn.primary').click();
+  const modes = [];
+  for (let n = 0; n < 2; n++) {
+    await sp.waitForSelector('.st-text');
+    const mode = await sp.evaluate(() => document.querySelector('.st-text').classList.contains('fixa') ? 'fixa' : 'normal');
+    modes.push(mode);
+    const bold = await sp.locator('.st-text b').count();
+    assert(mode === 'fixa' ? bold > 50 : bold === 0, `${mode}: <b> ${bold}`);
+    if (n === 0) await sp.screenshot({ path: SHOTS + '23-speedtest-read.png' });
+    await sp.evaluate((ms) => window.__advance(ms), mode === 'fixa' ? 18000 : 30000);
+    await sp.locator('.st-read .btn.primary').click();
+    for (let q = 0; q < 2; q++) {
+      await sp.waitForSelector('.st-answer:not([disabled])');
+      await sp.locator('.st-answer').nth(1).click();
+      await sp.waitForTimeout(800);
+    }
+    if (n === 0) { await sp.waitForSelector('.st-intro .btn.primary'); await sp.locator('.st-intro .btn.primary').click(); }
+  }
+  assert(modes.includes('fixa') && modes.includes('normal'), 'режимы: ' + modes);
+  await sp.waitForSelector('.st-result');
+  const verdict = await sp.textContent('.st-verdict');
+  assert(verdict.includes('быстрее с Fixa'), 'вердикт: ' + verdict);
+  await sp.waitForTimeout(900);
+  await sp.screenshot({ path: SHOTS + '24-speedtest-result.png' });
+  const flowBtn = sp.locator('.st-result .btn.primary');
+  const label = await flowBtn.textContent();
+  const wpm = Number(/(\d+)/.exec(label)[1]);
+  assert(wpm >= 150 && wpm <= 900 && wpm % 25 === 0, 'wpm ' + wpm);
+  await flowBtn.click();
+  await sp.waitForTimeout(300);
+  const saved = await sp.evaluate(() => JSON.parse(localStorage.getItem('fixa.settings')).wpm);
+  assert(saved === wpm, `flow wpm ${saved} ≠ ${wpm}`);
+  // Достижения показываются по очереди — ждём своё
+  await sp.locator('.badge-toast', { hasText: 'Испытатель' }).waitFor({ timeout: 15000 });
+  await sp.locator('.st-result .btn.ghost').click();
+  await sp.waitForTimeout(400);
+  assert(await sp.locator('.speedtest').count() === 0, 'тест не закрылся');
+  await checkTint('bg', 'после теста');
+});
+
+await step('После теста: карточка в статистике, бейдж, нет ошибок CSP', async () => {
+  await sp.goto(url + '/#/stats');
+  await sp.waitForSelector('dialog .stats');
+  const card = await sp.textContent('.test-card');
+  assert(card.includes('Пройти ещё раз') && /сл\/мин/.test(card), 'карточка теста: ' + card);
+  const badgeOn = await sp.locator('.badge-tile.got', { hasText: 'Испытатель' }).count();
+  assert(badgeOn === 1, 'бейдж «Испытатель»');
+  const csp = await sp.evaluate(() => window.__csp);
+  assert(csp.length === 0, 'CSP: ' + csp.join('; '));
+});
+await sctx.close();
 
 await step('Нет нарушений CSP и ошибок в консоли', async () => {
   const csp = await page.evaluate(() => window.__csp);
@@ -516,6 +747,9 @@ await step('Десктоп (EN): страницы, колёсико листае
 // Регрессия: виды библиотеки без баннера и поиска (раньше полка схлопывалась в Safari)
 const fresh = await browser.newContext({ viewport: { width: 440, height: 956 }, locale: 'ru-RU' });
 const fp = await fresh.newPage();
+const freshErrors = [];
+fp.on('pageerror', (e) => freshErrors.push(e.message));
+fp.on('console', (m) => { if (m.type() === 'error') freshErrors.push(m.text()); });
 await step('Виды библиотеки без баннера: обложки нормального размера', async () => {
   await fp.addInitScript(() => {
     localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: 0, opens: 1 }));
@@ -525,7 +759,12 @@ await step('Виды библиотеки без баннера: обложки 
     await fp.goto(url + '/#/');
     await fp.evaluate((view) => localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true, libraryView: view })), v);
     await fp.reload();
-    await fp.waitForSelector('.cover');
+    try { await fp.waitForSelector('.cover', { timeout: 15000 }); }
+    catch (e) {
+      await fp.screenshot({ path: SHOTS + '99-fresh-fail.png' });
+      const info = await fp.evaluate(() => `${location.href} | dialogs ${document.querySelectorAll('dialog[open]').length} | ${(document.querySelector('#app')?.innerHTML || '').replace(/<svg.*?<\/svg>/g, '').slice(0, 900)}`).catch((x) => String(x));
+      throw new Error(`${v}: нет обложек — ${info} | ошибки: ${freshErrors.join(' ; ')}`);
+    }
     await fp.waitForTimeout(300);
     const w = await fp.evaluate(() => Math.min(...[...document.querySelectorAll('.lib-content .cover')].map((c) => c.getBoundingClientRect().width)));
     const mainW = await fp.evaluate(() => document.querySelector('.lib-main').getBoundingClientRect().width);

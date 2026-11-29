@@ -1,0 +1,218 @@
+// Статистика чтения: время, слова, страницы по дням, цель дня, серии и достижения.
+// Всё хранится только на устройстве (localStorage).
+
+const KEY = 'fixa.stats';
+const DAY_MS = 864e5;
+const IDLE_MS = 3 * 60 * 1000; // без касаний дольше 3 минут — не считаем время
+
+const DEF = () => ({ v: 1, days: {}, goalMin: 15, booksFinished: 0, unlocked: {}, tests: [], flowBest: 0, flags: {}, bestStreak: 0, librarySize: 0 });
+
+function load() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (!raw || raw.v !== 1 || typeof raw.days !== 'object') return DEF();
+    return { ...DEF(), ...raw };
+  } catch { return DEF(); }
+}
+
+export const stats = load();
+const listeners = new Set();
+export const onStats = (fn) => (listeners.add(fn), () => listeners.delete(fn));
+const emit = (type, payload) => listeners.forEach((fn) => { try { fn(type, payload); } catch (e) { console.warn(e); } });
+
+let saveTimer = 0;
+function save(now = false) {
+  clearTimeout(saveTimer);
+  const write = () => { try { localStorage.setItem(KEY, JSON.stringify(stats)); } catch {} };
+  if (now) write(); else saveTimer = setTimeout(write, 2000);
+}
+addEventListener('pagehide', () => save(true));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') save(true); });
+
+export function dayKey(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+const keyToDate = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+const goalMs = () => stats.goalMin * 60000;
+
+export function today() {
+  return stats.days[dayKey()] || { ms: 0, words: 0, pages: 0, flow: 0 };
+}
+
+/** Добавить прочитанное к сегодняшнему дню */
+export function addReading({ ms = 0, words = 0, pages = 0, flow = 0 } = {}) {
+  if (!(ms > 0 || words > 0 || pages > 0)) return;
+  const k = dayKey();
+  const d = stats.days[k] || (stats.days[k] = { ms: 0, words: 0, pages: 0, flow: 0 });
+  d.ms += Math.max(0, Math.round(ms));
+  d.words += Math.max(0, Math.round(words));
+  d.pages += Math.max(0, pages);
+  d.flow += Math.max(0, Math.round(flow));
+  const hour = new Date().getHours();
+  if (ms > 0 && hour >= 0 && hour < 4) stats.flags.nightOwl = true;
+  if (ms > 0 && hour >= 5 && hour < 7) stats.flags.earlyBird = true;
+  if (!d.met && d.ms >= goalMs()) {
+    d.met = true;
+    const s = streak();
+    if (s.current > stats.bestStreak) stats.bestStreak = s.current;
+    emit('goal', { streak: s.current });
+  }
+  checkBadges();
+  save();
+  emit('change');
+}
+
+export function setGoal(min) {
+  stats.goalMin = Math.max(1, Math.min(240, Math.round(min)));
+  // Цель могла стать меньше — отмечаем сегодняшний день, если уже выполнили
+  const d = stats.days[dayKey()];
+  if (d && !d.met && d.ms >= goalMs()) d.met = true;
+  save(true);
+  emit('change');
+}
+
+/** Серия: дни подряд с выполненной целью. Сегодня ещё можно успеть — серия не сгорает до полуночи */
+export function streak() {
+  const met = (k) => !!stats.days[k]?.met;
+  let cur = new Date();
+  let current = 0;
+  if (met(dayKey(cur))) current = 1;
+  cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() - 1);
+  while (met(dayKey(cur))) { current++; cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() - 1); }
+  // Лучшая серия по всей истории
+  let best = 0, run = 0, prev = null;
+  for (const k of Object.keys(stats.days).sort()) {
+    if (!stats.days[k].met) { run = 0; prev = k; continue; }
+    const contiguous = prev && keyToDate(k) - keyToDate(prev) <= DAY_MS + 3600e3 && stats.days[prev]?.met;
+    run = contiguous ? run + 1 : 1;
+    best = Math.max(best, run);
+    prev = k;
+  }
+  best = Math.max(best, stats.bestStreak || 0, current);
+  return { current, best, todayMet: met(dayKey()) };
+}
+
+export function totals() {
+  let ms = 0, words = 0, pages = 0, flow = 0, days = 0;
+  for (const d of Object.values(stats.days)) { ms += d.ms; words += d.words; pages += d.pages; flow += d.flow; if (d.ms > 60000) days++; }
+  const minutes = ms / 60000;
+  return { ms, words, pages, flow, days, books: stats.booksFinished, wpm: minutes >= 2 ? Math.round(words / minutes) : 0 };
+}
+
+/** Последние n дней (от старых к новым) */
+export function lastDays(n) {
+  const out = [];
+  const now = new Date();
+  for (let i = n - 1; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const k = dayKey(d);
+    out.push({ key: k, date: d, ...(stats.days[k] || { ms: 0, words: 0, pages: 0, flow: 0 }) });
+  }
+  return out;
+}
+
+export function bookFinished(doc) {
+  if (doc?.sample) return;
+  stats.booksFinished++;
+  checkBadges();
+  save(true);
+  emit('change');
+}
+
+/** Для старых пользователей: учесть уже дочитанные книги */
+export function syncLibrary(docs) {
+  const done = docs.filter((d) => d.finishedAt && !d.sample).length;
+  let changed = false;
+  if (done > stats.booksFinished) { stats.booksFinished = done; changed = true; }
+  const size = docs.filter((d) => !d.sample).length;
+  if (size !== stats.librarySize) { stats.librarySize = size; changed = true; }
+  if (changed) { checkBadges(); save(); }
+}
+
+export function recordFlow(wpm, words) {
+  if (words >= 200 && wpm > stats.flowBest) { stats.flowBest = wpm; checkBadges(); save(); }
+}
+
+export function recordTest(result) {
+  stats.tests.push({ ...result, at: Date.now() });
+  if (stats.tests.length > 20) stats.tests.shift();
+  checkBadges();
+  save(true);
+  emit('change');
+}
+
+export const lastTest = () => stats.tests[stats.tests.length - 1] || null;
+
+// ---------------- Достижения ----------------
+export const BADGES = [
+  { id: 'goal_first', icon: '🎯', ok: () => Object.values(stats.days).some((d) => d.met) },
+  { id: 'streak_3', icon: '🔥', ok: () => streak().best >= 3 },
+  { id: 'streak_7', icon: '⚡', ok: () => streak().best >= 7 },
+  { id: 'streak_30', icon: '🏆', ok: () => streak().best >= 30 },
+  { id: 'first_book', icon: '📗', ok: () => stats.booksFinished >= 1 },
+  { id: 'books_5', icon: '📚', ok: () => stats.booksFinished >= 5 },
+  { id: 'books_20', icon: '🏛️', ok: () => stats.booksFinished >= 20 },
+  { id: 'words_10k', icon: '📖', ok: () => totals().words >= 10000 },
+  { id: 'words_100k', icon: '🚀', ok: () => totals().words >= 100000 },
+  { id: 'marathon', icon: '⏱️', ok: () => Object.values(stats.days).some((d) => d.ms >= 3600e3) },
+  { id: 'flow_500', icon: '💨', ok: () => stats.flowBest >= 500 },
+  { id: 'speed_test', icon: '🧪', ok: () => stats.tests.length > 0 },
+  { id: 'night_owl', icon: '🦉', ok: () => !!stats.flags.nightOwl },
+  { id: 'early_bird', icon: '🌅', ok: () => !!stats.flags.earlyBird },
+  { id: 'collector', icon: '🗂️', ok: () => stats.librarySize >= 10 },
+];
+
+function checkBadges() {
+  for (const b of BADGES) {
+    if (stats.unlocked[b.id]) continue;
+    let ok = false;
+    try { ok = b.ok(); } catch {}
+    if (ok) { stats.unlocked[b.id] = Date.now(); emit('badge', b); }
+  }
+}
+
+// ---------------- Учёт времени чтения ----------------
+/**
+ * Сессия чтения: считает время, только пока экран открыт и человек недавно что-то делал
+ * (листал, касался экрана). Возвращает { activity, words(n), page(), stop() }.
+ */
+export function startSession({ always = () => false } = {}) {
+  let last = performance.now();
+  let lastActive = Date.now();
+  let pendingWords = 0, pendingPages = 0;
+  let paused = false;
+  const tick = () => {
+    const now = performance.now();
+    const dt = Math.min(now - last, 15000);
+    last = now;
+    const active = !paused && document.visibilityState === 'visible' && (always() || Date.now() - lastActive < IDLE_MS);
+    addReading({ ms: active ? dt : 0, words: pendingWords, pages: pendingPages });
+    pendingWords = 0; pendingPages = 0;
+  };
+  const timer = setInterval(tick, 5000);
+  const activity = () => { lastActive = Date.now(); };
+  const onVis = () => { if (document.visibilityState === 'hidden') tick(); else last = performance.now(); };
+  document.addEventListener('visibilitychange', onVis);
+  document.addEventListener('pointerdown', activity, true);
+  document.addEventListener('keydown', activity, true);
+  document.addEventListener('wheel', activity, { capture: true, passive: true });
+  return {
+    activity,
+    words(n) { if (n > 0) { pendingWords += n; activity(); } },
+    page() { pendingPages++; activity(); },
+    pause(v) { tick(); paused = !!v; last = performance.now(); },
+    stop() {
+      tick();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+      document.removeEventListener('pointerdown', activity, true);
+      document.removeEventListener('keydown', activity, true);
+      document.removeEventListener('wheel', activity, { capture: true });
+      save(true);
+    },
+  };
+}
+
+/** Для тестов и отладки */
+export function _resetStats() { Object.assign(stats, DEF()); save(true); }

@@ -13,21 +13,35 @@ function open() {
       if (!db.objectStoreNames.contains('content')) db.createObjectStore('content', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('covers')) db.createObjectStore('covers', { keyPath: 'id' });
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      // iOS может «потерять» соединение, пока приложение в фоне, — тогда откроем заново
+      db.onclose = () => { dbp = null; };
+      // Новая версия базы в другой вкладке: уступаем, иначе обновление зависнет
+      db.onversionchange = () => { db.close(); dbp = null; };
+      resolve(db);
+    };
+    req.onerror = () => { dbp = null; reject(req.error); };
   });
   return dbp;
 }
 
-function tx(stores, mode, fn) {
+// Ошибки «соединение с базой потеряно» (частая история в веб-приложениях на iPhone после фона)
+const lostConnection = (e) => e && (e.name === 'InvalidStateError' || e.name === 'UnknownError' || /connection|closing|closed/i.test(e.message || ''));
+
+function tx(stores, mode, fn, retry = true) {
   return open().then((db) => new Promise((resolve, reject) => {
-    const t = db.transaction(stores, mode);
+    let t;
+    try { t = db.transaction(stores, mode); } catch (e) { reject(e); return; }
     let result;
-    Promise.resolve(fn(t)).then((r) => { result = r; });
+    Promise.resolve(fn(t)).then((r) => { result = r; }, () => {});
     t.oncomplete = () => resolve(result);
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error || new Error('Transaction aborted'));
-  }));
+  })).catch((e) => {
+    if (retry && lostConnection(e)) { dbp = null; return tx(stores, mode, fn, false); }
+    throw e;
+  });
 }
 
 const req2p = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });

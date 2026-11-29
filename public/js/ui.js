@@ -1,4 +1,5 @@
 // Маленький безопасный DOM-хелпер: текст всегда через textContent, HTML-строки не используются.
+import { retint } from './look.js';
 
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -54,6 +55,8 @@ const ICONS = {
   shelf: 'M3 20.5h18M5.5 20.5V6h3.5v14.5M10.5 20.5V3.5H14v17M15.5 20.5l2.2-13.8 3.3.6-2.2 13.2',
   grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   carousel: 'M8 4.5h8v15H8zM3 7v10M21 7v10',
+  share: 'M12 3v12M7.5 7.5 12 3l4.5 4.5M5 13v7h14v-7',
+  chart: 'M4 20V11M10 20V5M16 20v-6M2 20h20',
   heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8Z',
   sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
   reset: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
@@ -80,7 +83,7 @@ export function sheet(content, { onClose, tall = false, peek = false, label } = 
   const panel = h('div', { class: 'sheet-panel', tabindex: '-1', autofocus: true }, grabber, content);
   dlg.append(panel);
   dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
-  dlg.addEventListener('close', () => { dlg.remove(); onClose?.(); });
+  dlg.addEventListener('close', () => { dlg.remove(); onClose?.(); retint(30); });
   dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
   let closing = false;
   function close() {
@@ -173,10 +176,21 @@ function enableDragToClose(dlg, panel, grabber, close) {
   });
 }
 
+/**
+ * Куда класть всплывающие подсказки: в открытый модальный лист (он в верхнем слое и иначе
+ * закрыл бы их собой) или в body.
+ */
+export function overlayHost() {
+  const open = document.querySelectorAll('dialog[open]');
+  return open[open.length - 1] || document.body;
+}
+
 let toastTimer;
 export function toast(msg, ms = 2600) {
   let el = document.querySelector('.toast');
-  if (!el) { el = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite' }); document.body.append(el); }
+  if (!el) el = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite' });
+  const host = overlayHost();
+  if (el.parentNode !== host) { el.classList.remove('show'); host.append(el); void el.offsetWidth; }
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);

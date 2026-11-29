@@ -6,6 +6,7 @@ import { getDoc, getContent, putDoc } from './db.js';
 import { openFlow } from './flow.js';
 import { appearanceSheet } from './appearance.js';
 import { createPager } from './pager.js';
+import { startSession, bookFinished } from './stats.js';
 
 /**
  * Читалка. Два режима: постраничный (сдвиг / перелистывание страницы, как в Apple Books)
@@ -50,6 +51,18 @@ export async function renderReader(root, id, ctx) {
   let pos = { ch: Math.min(doc.pos?.ch || 0, chapters.length - 1), p: doc.pos?.p || 0 };
 
   const save = debounce(() => putDoc(doc), 500);
+  // Учёт чтения: время + прочитанные слова (по продвижению вперёд, без скачков по оглавлению)
+  const session = startSession();
+  let lastProgress = null;
+  let skipDelta = false;
+  function countProgress() {
+    if (lastProgress !== null && !skipDelta) {
+      const words = (doc.progress - lastProgress) * doc.wordCount;
+      if (words > 0 && words < 2500) session.words(words);
+    }
+    skipDelta = false;
+    lastProgress = doc.progress;
+  }
   function setPos(ch, p, pageInfo) {
     pos = { ch, p };
     const g = (offsets[ch] || 0) + p;
@@ -61,6 +74,7 @@ export async function renderReader(root, id, ctx) {
     timeLeft.textContent = t('minLeft', { n: nf(mins) });
     foot.firstChild.textContent = chapters.length > 1 ? chapters[ch].title : '';
     foot.lastChild.textContent = pageInfo ? t('pageOf', { a: pageInfo.page + 1, b: pageInfo.pages }) : Math.round(doc.progress * 100) + '%';
+    countProgress();
     save();
     if (doc.progress >= 1) finished();
   }
@@ -71,6 +85,7 @@ export async function renderReader(root, id, ctx) {
     didFinish = true;
     doc.finishedAt = Date.now();
     putDoc(doc);
+    bookFinished(doc);
     ctx.supportReminder?.('finish');
   }
 
@@ -84,7 +99,7 @@ export async function renderReader(root, id, ctx) {
     view.classList.toggle('paged', settings.pageTurn !== 'scroll');
     layout = settings.pageTurn === 'scroll'
       ? createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang })
-      : createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, mode: () => settings.pageTurn });
+      : createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, mode: () => settings.pageTurn, onTurned: () => session.page() });
   }
   mountLayout();
 
@@ -93,14 +108,17 @@ export async function renderReader(root, id, ctx) {
     if (key === 'pageTurn') { mountLayout(); return; }
     if (key === 'bionic') bionicBtn.setAttribute('aria-pressed', String(settings.bionic));
     if (key === 'wpm' || key === 'theme' || key === 'brightness') { if (key === 'wpm') setPos(pos.ch, pos.p); return; }
-    if (['fixation', 'bionic', 'fontSize', 'lineHeight', 'font', 'letterSpacing', 'wordSpacing', 'paraSpacing', 'align', 'hyphens', 'margins', 'weight', 'dimRest', '*'].includes(key)) {
-      if (key === '*' && settings.pageTurn !== (layout.kind)) { mountLayout(); return; }
+    // dimRest меняет только цвет (CSS-переменная) — перераскладка не нужна
+    if (['fixation', 'bionic', 'fontSize', 'lineHeight', 'font', 'letterSpacing', 'wordSpacing', 'paraSpacing', 'align', 'hyphens', 'margins', 'weight', '*'].includes(key)) {
+      if (key === '*' && (settings.pageTurn === 'scroll') !== (layout.kind === 'scroll')) { mountLayout(); return; }
       relayout();
     }
   });
 
   // ----- Flow и главы -----
+  let flowCtl = null;
   function startFlow() {
+    session.pause(true); // время во Flow считает сам Flow
     const { ch, p } = pos;
     const words = [], map = [], ends = new Set();
     for (let ci = ch; ci < chapters.length; ci++) {
@@ -111,10 +129,14 @@ export async function renderReader(root, id, ctx) {
       }
       if (words.length > 300000) break;
     }
-    openFlow(words, (i) => {
+    flowCtl = openFlow(words, (i) => {
+      flowCtl = null;
       const code = map[Math.min(i, map.length - 1)];
+      skipDelta = true; // слова из Flow уже посчитаны там
+      session.pause(false);
       if (code !== undefined) layout.jumpTo(Math.floor(code / 1e6), code % 1e6);
-    }, { ends });
+    }, { ends }) || null;
+    if (!flowCtl) session.pause(false);
   }
 
   function showChapters() {
@@ -128,11 +150,16 @@ export async function renderReader(root, id, ctx) {
   const onKey = (e) => {
     if (document.querySelector('dialog[open]') || document.querySelector('.flow')) return;
     if (e.key === 'Escape') { ctx.go('#/'); return; }
+    // Пробел/Enter на кнопке панели не должен ещё и листать страницу
+    if ((e.key === ' ' || e.key === 'Enter') && e.target.closest?.('button, input, select, textarea, a')) return;
     layout.onKey?.(e);
   };
   document.addEventListener('keydown', onKey);
 
   return () => {
+    // Ушли из книги (жест «назад», ссылка) при открытом Flow — закрываем его и сохраняем место
+    if (flowCtl) { try { flowCtl.close(); } catch {} }
+    session.stop();
     off(); layout?.destroy();
     document.removeEventListener('keydown', onKey);
     putDoc(doc);

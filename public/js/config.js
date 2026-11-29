@@ -1,6 +1,7 @@
 // ⚙️ Публичные настройки приложения
 export const CONFIG = {
   appName: 'Fixa',
+  version: '1.3',
   // Ссылка на Patreon (пока пример — замените на свою)
   patreonUrl: 'https://www.patreon.com/fixa_example',
   supportEmail: 'support@example.com',

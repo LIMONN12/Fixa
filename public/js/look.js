@@ -26,21 +26,74 @@ export function applyLook() {
 }
 
 /**
- * Цвет полосы статус-бара (PWA) и панели Safari.
- * iOS не всегда замечает изменение content у существующего meta, поэтому тег пересоздаём.
- * В читалке и Flow берём фон страницы, в библиотеке — фон интерфейса.
+ * Цвет полосы статус-бара (установленное приложение) и панелей Safari.
+ *
+ * С iOS 26 Safari и веб-приложения на экране «Домой» больше не используют <meta name="theme-color">:
+ * цвет берётся из фона <body>/<html> или из закреплённого (fixed/sticky) элемента у верхнего края
+ * шириной ≥ 80% экрана. И перечитывается он, когда такой слой появляется или исчезает, а не когда
+ * просто меняется цвет. Поэтому:
+ *  1) фон <html> и <body> всегда равен цвету верхней части текущего экрана;
+ *  2) у верхнего края лежит невидимая «проба» нужного цвета; при смене цвета мы её пересоздаём —
+ *     iOS видит новый слой и перекрашивает полосу сразу;
+ *  3) meta theme-color обновляем для Android/Chrome и старых iOS (15–18).
  */
+let probe = null;
+let lastColor = '';
+let retintTimer = 0;
+let flashTimer = 0;
+
 export function syncThemeColor() {
   const r = document.documentElement;
   const cs = getComputedStyle(r);
-  const reading = !!document.querySelector('.flow, .reader-view');
-  const color = (cs.getPropertyValue(reading ? '--r-bg' : '--bg').trim() || (r.dataset.ui === 'dark' ? '#0e0e11' : '#f4f4f6'));
+  // Цвет верхней части текущего экрана: онбординг, читалка/Flow/тест или интерфейс
+  const top = document.querySelector('.onboarding:not(.closing)') ? '--surface'
+    : document.querySelector('.flow, .reader-view, .speedtest') ? '--r-bg' : '--bg';
+  const color = (cs.getPropertyValue(top).trim() || (r.dataset.ui === 'dark' ? '#0e0e11' : '#f4f4f6'));
+
+  r.style.backgroundColor = color;
+  if (document.body) document.body.style.backgroundColor = color;
+
+  // Первый (и единственный) meta theme-color: для веб-приложений на экране «Домой» iOS берёт цвет отсюда
   const metas = document.querySelectorAll('meta[name="theme-color"]');
-  if (metas.length === 1 && metas[0].getAttribute('content') === color) return;
-  metas.forEach((m) => m.remove());
-  const m = document.createElement('meta');
-  m.name = 'theme-color';
-  m.content = color;
-  document.head.append(m);
-  r.style.backgroundColor = color; // фон под «отскоком» страницы и под статус-баром
+  if (!(metas.length === 1 && metas[0].getAttribute('content') === color)) {
+    metas.forEach((m) => m.remove());
+    const m = document.createElement('meta');
+    m.name = 'theme-color';
+    m.content = color;
+    document.head.prepend(m);
+  }
+
+  if (!document.body || (color === lastColor && probe?.isConnected)) return;
+  lastColor = color;
+  // Новый слой — сразу и ещё раз после анимаций перехода (на случай, если iOS сэмплировал в середине)
+  requestAnimationFrame(() => freshProbe(color));
+  clearTimeout(retintTimer);
+  retintTimer = setTimeout(() => { if (lastColor === color) freshProbe(color); }, 400);
+}
+
+/**
+ * Проба: полоса нужного цвета у верхнего края. На 160 мс она поверх всего (iOS видит новый слой
+ * и перечитывает цвет), потом уходит за содержимое — визуально ничего не меняется.
+ */
+function freshProbe(color) {
+  if (!document.body) return;
+  const p = document.createElement('div');
+  p.className = 'tint-probe flash';
+  p.setAttribute('aria-hidden', 'true');
+  p.style.backgroundColor = color;
+  probe?.remove();
+  document.body.append(p);
+  probe = p;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => p.classList.remove('flash'), 160);
+}
+
+/** Перечитать цвет заново (например, после закрытия листа или возврата в приложение) */
+export function retint(delay = 0) {
+  setTimeout(() => { lastColor = ''; syncThemeColor(); }, delay);
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') retint(60); });
+  addEventListener('pageshow', (e) => { if (e.persisted) retint(60); });
 }
