@@ -489,6 +489,27 @@ await step('Десктоп (EN): страницы, колёсико листае
   assert(/\d+ of \d+/.test(ft), ft);
 });
 
+// Регрессия: виды библиотеки без баннера и поиска (раньше полка схлопывалась в Safari)
+const fresh = await browser.newContext({ viewport: { width: 440, height: 956 }, locale: 'ru-RU' });
+const fp = await fresh.newPage();
+await step('Виды библиотеки без баннера: обложки нормального размера', async () => {
+  await fp.addInitScript(() => {
+    localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: 0, opens: 1 }));
+  });
+  for (const v of ['shelf', 'grid', 'carousel', 'compact', 'list']) {
+    await fp.evaluate?.(() => {}).catch(() => {});
+    await fp.goto(url + '/#/');
+    await fp.evaluate((view) => localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true, libraryView: view })), v);
+    await fp.reload();
+    await fp.waitForSelector('.cover');
+    await fp.waitForTimeout(300);
+    const w = await fp.evaluate(() => Math.min(...[...document.querySelectorAll('.lib-content .cover')].map((c) => c.getBoundingClientRect().width)));
+    const mainW = await fp.evaluate(() => document.querySelector('.lib-main').getBoundingClientRect().width);
+    assert(w >= 30 && mainW > 400, `${v}: обложка ${w}px, контейнер ${mainW}px`);
+    if (v === 'shelf') await fp.screenshot({ path: SHOTS + '17-shelf-single.png' });
+  }
+});
+
 await browser.close();
 server.close();
 console.log('\n' + results.map((r) => r.join(' ')).join('\n'));

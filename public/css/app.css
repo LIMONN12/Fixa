@@ -330,7 +330,8 @@ dialog.sheet.peek .sheet-panel { max-height: 58vh; box-shadow: 0 -10px 40px rgb(
 /* ---------- v1.2: обложки, виды библиотеки, отступы ---------- */
 .sheet-panel:focus, .sheet-panel:focus-visible { outline: none; }
 .lib-content, .view-list, .view-shelf, .view-grid, .view-carousel, .view-compact { display: grid; gap: 14px; min-width: 0; }
-.lib-main { gap: 16px; padding-top: 6px; }
+.lib-main { gap: 16px; padding-top: 6px; width: 100%; box-sizing: border-box; }
+.lib-content > * { min-width: 0; }
 .lib-bar { gap: 6px; }
 .lib-bar h1 { font-size: 27px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icon-btn.tinted { background: var(--surface); box-shadow: 0 1px 0 var(--border); }
@@ -368,7 +369,7 @@ dialog.sheet.peek .sheet-panel { max-height: 58vh; box-shadow: 0 -10px 40px rgb(
 .view-shelf { gap: 6px; }
 .shelf-row { padding-top: 14px; }
 .shelf-books { display: grid; grid-template-columns: repeat(var(--per), minmax(0, 1fr)); gap: 0 18px; align-items: end; padding: 0 12px; }
-.shelf-book { position: relative; display: block; transition: transform .2s; }
+.shelf-book { position: relative; display: block; width: 100%; min-width: 0; transition: transform .2s; }
 .shelf-book:active { transform: translateY(-6px) scale(1.02); }
 .shelf-book .cover { width: 100%; border-radius: 2px 5px 5px 2px; box-shadow: 0 2px 3px rgb(0 0 0 / .25), 6px 0 12px -6px rgb(0 0 0 / .35); }
 .shelf-badge { position: absolute; top: 6px; right: -4px; z-index: 3; padding: 2px 6px; border-radius: 99px; font-size: 10.5px; font-weight: 700; color: #fff; background: var(--accent); box-shadow: 0 2px 6px rgb(0 0 0 / .25); }
@@ -379,7 +380,7 @@ dialog.sheet.peek .sheet-panel { max-height: 58vh; box-shadow: 0 -10px 40px rgb(
 
 /* 3. Сетка обложек */
 .cover-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 24px 18px; }
-.grid-item { display: grid; gap: 4px; text-align: left; align-content: start; min-width: 0; }
+.grid-item { display: grid; gap: 4px; width: 100%; text-align: left; align-content: start; min-width: 0; }
 .grid-item .cover { width: 100%; margin-bottom: 8px; }
 .grid-title { font-size: 14px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .grid-author { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

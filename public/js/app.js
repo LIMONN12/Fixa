@@ -106,7 +106,7 @@ async function renderLibrary() {
   const fab = h('button', { class: 'fab', onClick: addMenu }, icon('plus'), h('span', { text: t('add') }));
   const drop = h('div', { class: 'drop-hint', text: t('addFile') });
 
-  const page = h('div', { class: 'library view-' + settings.libraryView }, header, h('main', { class: 'lib-main' }, installCta(), search, content), fab, drop);
+  const page = h('div', { class: 'library lib-' + settings.libraryView }, header, h('main', { class: 'lib-main' }, installCta(), search, content), fab, drop);
   root.replaceChildren(page);
   if (docs.length) paint();
 
