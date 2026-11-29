@@ -18,7 +18,7 @@
 :root { --rd-weight: 700; --rd-ls: 0em; --rd-ws: 0em; --rd-ps: .9em; --rd-align: justify; --rd-hyph: auto; --rd-px: 28px; --rd-dimmer: 0; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 16px/1.45 var(--ui-font); }
+html, body { margin: 0; height: 100%; overscroll-behavior: none; background: var(--bg); color: var(--text); font: 16px/1.45 var(--ui-font); }
 body { overscroll-behavior-y: none; -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; }
@@ -156,13 +156,15 @@ a { color: var(--accent); }
 
 /* Bottom sheet */
 dialog.sheet { margin: 0; padding: 0; border: 0; max-width: none; max-height: none; width: 100%; height: 100%; background: transparent; display: flex; align-items: flex-end; justify-content: center; }
-dialog.sheet::backdrop { background: rgb(0 0 0 / .4); animation: fade .2s; }
-.sheet-panel { width: 100%; max-width: 560px; max-height: 92vh; overflow-y: auto; overscroll-behavior: contain; background: var(--surface); color: var(--text); border-radius: 26px 26px 0 0; padding: 8px 20px calc(22px + var(--safe-b)); animation: up .28s cubic-bezier(.2,.8,.2,1); }
+dialog.sheet::backdrop { background: rgb(0 0 0 / .4); animation: fade .2s; opacity: var(--bd, 1); }
+dialog.sheet.closing-drag::backdrop { opacity: 0; transition: opacity .22s; }
+.sheet-panel { width: 100%; max-width: 560px; max-height: 92vh; overflow-y: auto; overscroll-behavior: contain; will-change: transform; background: var(--surface); color: var(--text); border-radius: 26px 26px 0 0; padding: 8px 20px calc(22px + var(--safe-b)); animation: up .28s cubic-bezier(.2,.8,.2,1); }
 dialog.sheet.tall .sheet-panel { min-height: 60vh; }
 dialog.sheet.closing .sheet-panel { animation: down .18s ease-in forwards; }
 dialog.sheet.closing::backdrop { opacity: 0; transition: opacity .18s; }
 @media (min-width: 700px) { dialog.sheet { align-items: center; } .sheet-panel { border-radius: 26px; max-height: 86vh; } }
-.grabber { width: 40px; height: 5px; border-radius: 9px; background: var(--surface-2); margin: 4px auto 10px; }
+.grabber-zone { position: sticky; top: -8px; z-index: 2; margin: -8px -20px 0; padding: 10px 0 12px; cursor: grab; touch-action: none; background: linear-gradient(var(--surface) 70%, transparent); }
+.grabber { width: 40px; height: 5px; border-radius: 9px; background: var(--muted); opacity: .35; margin: 0 auto; }
 .sheet-title { margin: 6px 0 14px; font-size: 20px; }
 @keyframes up { from { transform: translateY(40px); opacity: 0; } }
 @keyframes down { to { transform: translateY(40px); opacity: 0; } }

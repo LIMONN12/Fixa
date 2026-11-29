@@ -96,6 +96,32 @@ await step('Библиотека: кнопка «Поддержать» и ба�
   await closeSheets();
 });
 
+await step('Листы закрываются свайпом вниз (за ручку и за содержимое)', async () => {
+  const cdp = await context.newCDPSession(page);
+  const drag = async (sel, dy) => {
+    const b = await page.locator(sel).first().boundingBox();
+    const x = b.x + b.width / 2, y = b.y + Math.min(10, b.height / 2);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + (dy * i) / 10 }] }); await page.waitForTimeout(16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(450);
+  };
+  await page.locator('.fab').click();
+  await page.waitForSelector('dialog .menu');
+  await drag('dialog .grabber-zone', 40);
+  assert((await page.locator('dialog[open]').count()) === 1, 'короткий свайп закрыл лист');
+  await drag('dialog .grabber-zone', 260);
+  assert((await page.locator('dialog[open]').count()) === 0, 'свайп за ручку не закрыл');
+  await page.locator('.fab').click();
+  await page.waitForSelector('dialog .menu');
+  await drag('dialog .sheet-title', 260);
+  assert((await page.locator('dialog[open]').count()) === 0, 'свайп за заголовок не закрыл');
+  await page.click('.pill');
+  await page.waitForSelector('dialog .support');
+  await drag('dialog .support p', 260);
+  assert((await page.locator('dialog[open]').count()) === 0, 'свайп за содержимое не закрыл');
+});
+
 await step('Читалка по умолчанию — страницы, выделение работает', async () => {
   await page.click('.doc-open');
   await page.waitForSelector('.pg-pages p b');

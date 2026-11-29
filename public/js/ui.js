@@ -70,7 +70,8 @@ export function icon(name, size = 22) {
 /** Нижний лист (bottom sheet) на базе <dialog> */
 export function sheet(content, { onClose, tall = false, peek = false, label } = {}) {
   const dlg = h('dialog', { class: 'sheet' + (tall ? ' tall' : '') + (peek ? ' peek' : ''), 'aria-label': label || null });
-  const panel = h('div', { class: 'sheet-panel' }, h('div', { class: 'grabber' }), content);
+  const grabber = h('div', { class: 'grabber-zone', 'aria-hidden': 'true' }, h('div', { class: 'grabber' }));
+  const panel = h('div', { class: 'sheet-panel' }, grabber, content);
   dlg.append(panel);
   dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
   dlg.addEventListener('close', () => { dlg.remove(); onClose?.(); });
@@ -79,12 +80,91 @@ export function sheet(content, { onClose, tall = false, peek = false, label } = 
   function close() {
     if (closing) return;
     closing = true;
+    if (panel.style.transform) {
+      // Закрываем с того места, куда лист уже утянули пальцем
+      panel.style.transition = 'transform .22s cubic-bezier(.4,0,1,1)';
+      panel.style.transform = 'translateY(105%)';
+      dlg.classList.add('closing-drag');
+      setTimeout(() => dlg.close(), 220);
+      return;
+    }
     dlg.classList.add('closing');
     setTimeout(() => dlg.close(), 180);
   }
+  enableDragToClose(dlg, panel, grabber, close);
   document.body.append(dlg);
   dlg.showModal();
   return { el: dlg, close };
+}
+
+/**
+ * Свайп вниз закрывает лист, как в iOS:
+ * — за «ручку» и заголовок можно тянуть всегда;
+ * — за содержимое — когда оно прокручено к самому верху.
+ */
+function enableDragToClose(dlg, panel, grabber, close) {
+  let g = null;
+  const isControl = (el) => el.closest('input, textarea, select, .segmented, .stepper');
+
+  panel.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || isControl(e.target)) { g = null; return; }
+    const t = e.touches[0];
+    const handle = grabber.contains(e.target) || !!e.target.closest('.sheet-title');
+    g = { y0: t.clientY, x0: t.clientX, t0: performance.now(), lastY: t.clientY, lastT: performance.now(), v: 0, handle, drag: false, top: panel.scrollTop <= 0 };
+  }, { passive: true });
+
+  panel.addEventListener('touchmove', (e) => {
+    if (!g) return;
+    const t = e.touches[0];
+    const dy = t.clientY - g.y0, dx = t.clientX - g.x0;
+    const now = performance.now();
+    g.v = (t.clientY - g.lastY) / Math.max(1, now - g.lastT);
+    g.lastY = t.clientY; g.lastT = now;
+    if (!g.drag) {
+      if (Math.abs(dy) < 6 || Math.abs(dx) > Math.abs(dy)) return;
+      // Тянем вниз: с ручки — всегда, с содержимого — только если оно в самом верху
+      if (dy > 0 && (g.handle || (g.top && panel.scrollTop <= 0))) {
+        g.drag = true;
+        g.y0 = t.clientY; // без рывка
+      } else { g = null; return; }
+    }
+    e.preventDefault();
+    const d = Math.max(0, t.clientY - g.y0);
+    panel.style.transition = 'none';
+    panel.style.transform = `translateY(${d}px)`;
+    dlg.style.setProperty('--bd', String(Math.max(0, 1 - d / (panel.offsetHeight || 600))));
+  }, { passive: false });
+
+  const end = () => {
+    if (!g?.drag) { g = null; return; }
+    const d = Math.max(0, g.lastY - g.y0);
+    const fast = g.v > 0.5;
+    g = null;
+    if (d > Math.min(140, panel.offsetHeight * 0.3) || (fast && d > 20)) { close(); return; }
+    panel.style.transition = 'transform .28s cubic-bezier(.2,.8,.2,1)';
+    panel.style.transform = '';
+    dlg.style.removeProperty('--bd');
+    setTimeout(() => { if (!closing()) panel.style.transition = ''; }, 300);
+  };
+  const closing = () => dlg.classList.contains('closing-drag');
+  panel.addEventListener('touchend', end);
+  panel.addEventListener('touchcancel', end);
+
+  // Мышь на компьютере: тянуть за ручку
+  grabber.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') return;
+    const y0 = e.clientY;
+    grabber.setPointerCapture(e.pointerId);
+    const move = (ev) => { const d = Math.max(0, ev.clientY - y0); panel.style.transition = 'none'; panel.style.transform = `translateY(${d}px)`; };
+    const up = (ev) => {
+      grabber.removeEventListener('pointermove', move);
+      grabber.removeEventListener('pointerup', up);
+      if (ev.clientY - y0 > 100) close();
+      else { panel.style.transition = 'transform .28s cubic-bezier(.2,.8,.2,1)'; panel.style.transform = ''; }
+    };
+    grabber.addEventListener('pointermove', move);
+    grabber.addEventListener('pointerup', up);
+  });
 }
 
 let toastTimer;
