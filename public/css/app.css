@@ -28,6 +28,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; }
 a { color: var(--accent); }
 [hidden] { display: none !important; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
 :focus-visible { outline: 3px solid rgb(var(--accent-rgb) / .55); outline-offset: 2px; border-radius: 10px; }
 .ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .muted { color: var(--muted); } .small { font-size: 13px; } .center { text-align: center; }
@@ -153,7 +154,7 @@ dialog.sheet.closing::backdrop { opacity: 0; transition: opacity .18s; }
 @keyframes fade { from { opacity: 0; } }
 
 .menu { display: grid; gap: 6px; }
-.menu-item { display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: 14px; text-align: left; font-weight: 600; background: var(--surface-2); }
+.menu-item { position: relative; cursor: pointer; display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: 14px; text-align: left; font-weight: 600; background: var(--surface-2); }
 .menu-item small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
 .menu-item .ic { color: var(--accent); }
 .menu-item.danger, .menu-item.danger .ic { color: #e5484d; }

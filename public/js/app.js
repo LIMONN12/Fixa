@@ -185,7 +185,7 @@ function limitBanner(used) {
 function installCta() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   if (standalone || localStorage.getItem('fixa.installDismissed')) return null;
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const ios = IS_IOS;
   if (!deferredInstall && !ios) return null;
   const el = h('div', { class: 'install' },
     h('span', { class: 'install-ic' }, icon('download', 20)),
@@ -196,15 +196,28 @@ function installCta() {
 }
 
 // ---------------- Добавление текста ----------------
+const IS_IOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
 function addMenu() {
   haptic();
-  const fileInput = h('input', { type: 'file', accept: ACCEPT, hidden: true, onChange: (e) => { const f = e.target.files?.[0]; s.close(); if (f) importFromFile(f); } });
+  // Лимит проверяем заранее: Safari открывает выбор файла только синхронно по нажатию
+  let allowed = isPro();
+  if (!allowed) userDocCount().then((n) => { allowed = n < CONFIG.freeLimit; });
+  // На iOS фильтр accept скрывает FB2/EPUB (у них нет системного типа), поэтому там его не задаём
+  const fileInput = h('input', { type: 'file', class: 'visually-hidden', accept: IS_IOS ? null : ACCEPT, tabindex: '-1',
+    onChange: (e) => { const f = e.target.files?.[0]; s.close(); if (f) importFromFile(f); } });
+  const fileItem = h('label', { class: 'menu-item', role: 'button', tabindex: '0',
+    onClick: (e) => {
+      if (e.target === fileInput) return;
+      if (!allowed) { e.preventDefault(); s.close(); setTimeout(() => openPaywall({ reason: 'limit' }), 200); }
+    },
+    onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } } },
+    icon('book'), h('span', {}, t('addFile'), h('small', { text: 'EPUB · FB2 · PDF · DOCX · TXT' })), fileInput);
   const s = sheet(h('div', { class: 'menu' },
     h('h3', { class: 'sheet-title', text: t('add') }),
-    h('button', { class: 'menu-item', onClick: async () => { if (await canAdd()) fileInput.click(); else s.close(); } }, icon('book'), h('span', {}, t('addFile'), h('small', { text: 'EPUB · FB2 · PDF · DOCX · TXT' }))),
+    fileItem,
     h('button', { class: 'menu-item', onClick: async () => { s.close(); if (await canAdd()) composeSheet(); } }, icon('pen'), t('addPaste')),
-    h('button', { class: 'menu-item', onClick: () => { s.close(); if (!isPro()) return openPaywall({ feature: t('linkImport') }); linkSheet(); } }, icon('link'), h('span', {}, t('addLink'), !isPro() ? h('em', { class: 'badge', text: 'PRO' }) : null)),
-    fileInput));
+    h('button', { class: 'menu-item', onClick: () => { s.close(); if (!isPro()) return openPaywall({ feature: t('linkImport') }); linkSheet(); } }, icon('link'), h('span', {}, t('addLink'), !isPro() ? h('em', { class: 'badge', text: 'PRO' }) : null))));
 }
 
 async function importFromFile(file) {
