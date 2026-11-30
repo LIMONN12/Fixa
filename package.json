@@ -6,7 +6,7 @@
   "scripts": {
     "keys": "node tools/genkeys.mjs",
     "dev": "node tests/devserver.mjs",
-    "test": "node --test tests/server.test.mjs && node tests/e2e.mjs",
+    "test": "node --test tests/server.test.mjs tests/portal.test.mjs && node tests/e2e.mjs && node tests/e2e-portal.mjs",
     "deploy": "npx wrangler pages deploy public --project-name fixa"
   }
 }

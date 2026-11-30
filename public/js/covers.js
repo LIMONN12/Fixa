@@ -71,7 +71,7 @@ function hash(s) {
 
 /** Обложка книги: настоящая (если есть) или сгенерированная с названием и автором */
 export function coverEl(doc, cls = '') {
-  const el = h('div', { class: 'cover ' + cls, 'aria-hidden': 'true' });
+  const el = h('div', { class: 'cover ' + cls, 'aria-hidden': 'true', dataset: { doc: doc.id || '' } });
   const hv = hash((doc.title || '') + '|' + (doc.author || ''));
   const [bg, accent, fg] = PALETTES[hv % PALETTES.length];
   const style = ['plain', 'frame', 'band'][(hv >> 8) % 3];

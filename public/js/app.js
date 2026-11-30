@@ -1,15 +1,21 @@
-import { h, icon, sheet, toast, haptic } from './ui.js';
+import { h, icon, sheet, toast, toastAction, haptic, stagger } from './ui.js';
 import { t, nf, pl, lang, setLang, LANGS } from './i18n.js';
 import { countWords, bionicFragment } from './bionic.js';
 import { settings, setSetting, onSettings } from './settings.js';
 import { applyLook, syncThemeColor } from './look.js';
-import { listDocs, addDoc, deleteDoc, putDoc, putCover, persist } from './db.js';
+import { listDocs, addDoc, deleteDoc, putDoc, putCover, persist, getDoc } from './db.js';
 import { makeThumb, forgetCover } from './covers.js';
 import { renderView, viewPicker } from './views.js';
 import { onStats, syncLibrary, streak } from './stats.js';
 import { goalCard, statsSheet } from './statsui.js';
 import { confetti, badgeToast } from './celebrate.js';
 import { CONFIG } from './config.js';
+import { renderPortal, renderUser, renderMe, publishSheet } from './portal.js';
+import { cachedMe, refreshMe, onAuth } from './api.js';
+import { avatarEl } from './auth.js';
+import { scheduleSync } from './cloud.js';
+import { backupSheet, trashSheet, purgeTrash } from './backup.js';
+import { applyMirror } from './positions.js';
 import { renderReader } from './reader.js';
 import { supportSheet, supportBanner, maybeRemind, countOpen, openPatreon } from './support.js';
 import { importFile, ImportError, ACCEPT, MAX_FILE_MB, textToBook, htmlToBook, sanitizeBook } from './importers/index.js';
@@ -19,8 +25,12 @@ let cleanup = () => {};
 let deferredInstall = null;
 
 const ctx = {
-  go: (hash) => { if (location.hash === hash) route(); else location.hash = hash; },
+  go: (hash) => { if (location.hash === hash) route({ force: true }); else location.hash = hash; },
   supportReminder: (trigger) => maybeRemind(trigger),
+  saveBook: (book, open, extra) => saveBook(book, open, extra),
+  putDoc: (doc) => putDoc(doc),
+  tabBar: (active) => tabBar(active),
+  refresh: () => route({ silent: true }),
 };
 
 // ---------------- Цели и достижения ----------------
@@ -53,8 +63,9 @@ function makeDoc(book) {
   };
 }
 
-async function saveBook(book, open = true) {
+async function saveBook(book, open = true, extra = {}) {
   const { doc, content } = makeDoc(book);
+  Object.assign(doc, extra);
   try {
     const thumb = await makeThumb(book.cover);
     if (thumb) { await putCover(doc.id, thumb); doc.cover = true; }
@@ -64,6 +75,7 @@ async function saveBook(book, open = true) {
     return null;
   }
   persist();
+  if (!book.sample && !extra.cloudId && settings.cloudSync && cachedMe()) scheduleSync(4000);
   if (open) ctx.go('#/read/' + doc.id);
   return doc;
 }
@@ -85,8 +97,10 @@ async function seedSample() {
 }
 
 // ---------------- Библиотека ----------------
-async function renderLibrary() {
-  const docs = await listDocs();
+async function renderLibrary({ animate = false } = {}) {
+  const docs = (await listDocs()).filter((d) => !d.deletedAt);
+  // Место чтения из быстрой копии, если база не успела его сохранить
+  for (const d of docs) if (applyMirror(d)) putDoc(d).catch(() => {});
   syncLibrary(docs);
   let query = '';
   const area = h('div', { class: 'lib-content' });
@@ -104,6 +118,10 @@ async function renderLibrary() {
     api.continueDoc = q ? null : continueDoc;
     goalEl = q ? null : goalCard(() => ctx.go('#/stats'));
     area.replaceChildren(...[goalEl, renderView(items, api)].filter(Boolean));
+    if (animate) {
+      animate = false;
+      stagger(area.querySelectorAll(':scope > *, .doc-row, .shelf-book, .grid-item, .compact-row, .car-item'), 12);
+    }
   };
   let goalEl = null;
   // Цель дня обновляется сразу (например, когда её поменяли в статистике)
@@ -131,7 +149,7 @@ async function renderLibrary() {
   const fab = h('button', { class: 'fab', onClick: addMenu }, icon('plus'), h('span', { text: t('add') }));
   const drop = h('div', { class: 'drop-hint', text: t('addFile') });
 
-  const page = h('div', { class: 'library lib-' + settings.libraryView }, header, h('main', { class: 'lib-main' }, installCta(), search, content), fab, drop);
+  const page = h('div', { class: 'library lib-' + settings.libraryView }, header, h('main', { class: 'lib-main' }, installCta(), search, content), fab, drop, tabBar('library'));
   root.replaceChildren(page);
   if (docs.length) paint();
 
@@ -154,7 +172,30 @@ function docActions(d) {
     h('h3', { class: 'sheet-title', text: d.title }),
     h('button', { class: 'menu-item', onClick: () => { s.close(); ctx.go('#/read/' + d.id); } }, icon('book'), t('read')),
     h('button', { class: 'menu-item', onClick: async () => { d.favorite = !d.favorite; await putDoc(d); s.close(); route({ silent: true }); } }, icon('star'), d.favorite ? t('unfavorite') : t('favorite')),
-    h('button', { class: 'menu-item danger', onClick: async () => { await deleteDoc(d.id); forgetCover(d.id); s.close(); route({ silent: true }); } }, icon('trash'), t('delete'))));
+    d.sample ? null : h('button', { class: 'menu-item', onClick: () => {
+      s.close();
+      if (d.publishedAt && d.cloudId) ctx.go('#/portal/b/' + d.cloudId);
+      else setTimeout(() => publishSheet(d, ctx, { onDone: () => route({ silent: true }) }), 220);
+    } }, icon(d.publishedAt ? 'globe' : 'upload'), d.publishedAt ? t('openInPortal') : t('publish')),
+    h('button', { class: 'menu-item danger', onClick: async () => {
+      // В корзину: книгу можно вернуть ещё 30 дней
+      d.deletedAt = Date.now();
+      await putDoc(d);
+      s.close();
+      route({ silent: true });
+      toastAction(t('movedToTrash'), t('undo'), async () => { delete d.deletedAt; await putDoc(d); route({ silent: true }); });
+    } }, icon('trash'), t('delete'))));
+}
+
+// ---------------- Нижняя панель вкладок ----------------
+function tabBar(active) {
+  const me = cachedMe();
+  const tab = (key, hash, ic, label) => h('button', {
+    class: 'tab' + (active === key ? ' on' : ''), 'aria-current': active === key ? 'page' : null,
+    onClick: () => { if (view.key === key) window.scrollTo({ top: 0, behavior: 'smooth' }); else ctx.go(hash); },
+  }, key === 'me' && me ? avatarEl(me, 24) : icon(ic, 23), h('span', { text: label }));
+  return h('nav', { class: 'tabbar', 'aria-label': t('navigation') },
+    tab('library', '#/', 'book', t('library')), tab('portal', '#/portal', 'globe', t('portal')), tab('me', '#/me', 'user', t('profile')));
 }
 
 function installCta() {
@@ -270,6 +311,11 @@ function settingsSheet() {
     h('section', { class: 'group support-group' },
       h('button', { class: 'group-row', onClick: openPatreon }, icon('heart'), h('span', {}, h('strong', { text: t('supportBtn') }), h('small', { class: 'block muted', text: t('supportShort') })), h('span', { class: 'chev', text: '›' }))),
     h('section', { class: 'group' },
+      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/me'), 220); } },
+        cachedMe() ? avatarEl(cachedMe(), 26) : icon('user'), h('span', {}, h('strong', { text: cachedMe()?.name || t('profileTitle') }), h('small', { class: 'block muted', text: cachedMe() ? '@' + cachedMe().handle : t('profileShort') })), h('span', { class: 'chev', text: '›' })),
+      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => backupSheet(ctx), 220); } }, icon('shield'), t('backupTitle'), h('span', { class: 'chev', text: '›' })),
+      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => trashSheet(ctx), 220); } }, icon('trash'), t('trash'), h('span', { class: 'chev', text: '›' }))),
+    h('section', { class: 'group' },
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/stats'), 220); } }, icon('chart'), t('statsTitle'), h('span', { class: 'chev', text: '›' })),
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./speedtest.js').then((m) => m.openSpeedTest(ctx)), 220); } }, icon('bolt'), t('speedTest'), h('span', { class: 'chev', text: '›' }))),
     h('section', { class: 'group' },
@@ -341,19 +387,101 @@ function onboarding() {
 }
 
 // ---------------- Роутер ----------------
+// Экраны: библиотека (#/, листы #/settings, #/stats, #/speedtest), читалка (#/read/id),
+// портал (#/portal, книга #/portal/b/id), профиль пользователя (#/u/ник), мой профиль (#/me)
+let view = { key: '', onSub: null };
+let lastKey = '';
+
+function parseHash(hash) {
+  const m = /^#\/read\/([\w-]{8,64})$/.exec(hash);
+  if (m) return { key: 'read:' + m[1], id: m[1] };
+  if (hash === '#/portal' || hash.startsWith('#/portal/')) return { key: 'portal', sub: hash.slice(9) };
+  const u = /^#\/u\/([A-Za-z0-9_]{3,20})$/.exec(hash);
+  if (u) return { key: 'user:' + u[1].toLowerCase(), handle: u[1] };
+  if (hash === '#/me') return { key: 'me' };
+  return { key: 'library', sub: hash.replace(/^#\/?/, '') };
+}
+
+const rememberSession = (id) => { try { localStorage.setItem('fixa.session', JSON.stringify({ id, at: Date.now() })); } catch {} };
+const forgetSession = () => { try { localStorage.removeItem('fixa.session'); } catch {} };
+
+function librarySub(sub) {
+  if (sub === 'settings') settingsSheet();
+  else if (sub === 'stats') statsSheet(ctx);
+  else if (sub === 'speedtest') import('./speedtest.js').then((m) => { history.replaceState(null, '', '#/'); m.openSpeedTest(ctx); });
+  else if (!sub) document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+}
+
 async function route(opts = {}) {
+  const p = parseHash(location.hash || '#/');
+  lastKey = p.key;
+  // Тот же экран, другой лист (например, книга в портале) — не перерисовываем
+  if (!opts.silent && !opts.force && view.key === p.key && view.onSub) { view.onSub(p.sub || ''); return; }
   if (opts.navigated) document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   cleanup();
   cleanup = () => {};
-  const hash = location.hash || '#/';
-  const m = /^#\/read\/([\w-]{8,64})$/.exec(hash);
-  if (m) { cleanup = await renderReader(root, m[1], ctx); syncThemeColor(); return; }
-  cleanup = await renderLibrary();
+  view = { key: p.key, onSub: null };
+  if (p.id) {
+    cleanup = await renderReader(root, p.id, ctx);
+    rememberSession(p.id);
+  } else {
+    forgetSession();
+    if (p.key === 'portal') {
+      const r = renderPortal(root, ctx, { sub: opts.silent ? '' : p.sub, animate: opts.animate });
+      cleanup = r.cleanup; view.onSub = r.onSub;
+    } else if (p.key === 'me') {
+      cleanup = renderMe(root, ctx, { animate: opts.animate }).cleanup;
+    } else if (p.handle) {
+      cleanup = renderUser(root, ctx, p.handle).cleanup;
+    } else {
+      cleanup = await renderLibrary({ animate: opts.animate });
+      view.onSub = librarySub;
+      if (!opts.silent) librarySub(p.sub);
+    }
+  }
+  if (opts.enter) root.firstElementChild?.classList.add('fx-enter');
   syncThemeColor();
-  if (opts.silent) return;
-  if (hash.startsWith('#/settings')) settingsSheet();
-  if (hash === '#/stats') statsSheet(ctx);
-  if (hash === '#/speedtest') import('./speedtest.js').then((m) => { history.replaceState(null, '', '#/'); m.openSpeedTest(ctx); });
+}
+
+// ---------------- Анимации переходов (View Transitions) ----------------
+const canVT = () => typeof document.startViewTransition === 'function' && !window.__fixaNoVT && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function viewTransition(kind, update) {
+  if (!canVT()) return update();
+  document.documentElement.dataset.vt = kind;
+  const vt = document.startViewTransition(update);
+  vt.finished.finally(() => { delete document.documentElement.dataset.vt; });
+}
+
+/** Обложка «раскрывается» в страницу книги и обратно сжимается в обложку */
+function bookTransition(id, opening) {
+  if (!canVT()) return route({ navigated: true, enter: true });
+  const name = (el) => { el?.style.setProperty('view-transition-name', 'fx-book'); return el; };
+  const coverOf = () => [...document.querySelectorAll('.cover[data-doc]')].find((c) => {
+    if (c.dataset.doc !== id) return false;
+    const r = c.getBoundingClientRect();
+    return r.width > 20 && r.bottom > 0 && r.top < innerHeight;
+  });
+  let named = name(opening ? coverOf() : document.querySelector('.reader-view'));
+  document.documentElement.dataset.vt = 'book';
+  const vt = document.startViewTransition(async () => {
+    named?.style.removeProperty('view-transition-name');
+    await route({ navigated: true });
+    named = name(opening ? document.querySelector('.reader-view') : coverOf());
+  });
+  vt.finished.finally(() => { named?.style.removeProperty('view-transition-name'); delete document.documentElement.dataset.vt; });
+}
+
+const TABS = ['library', 'portal', 'me'];
+function onHashChange() {
+  const next = parseHash(location.hash || '#/');
+  const prev = lastKey;
+  const toReader = next.key.startsWith('read:'), fromReader = prev.startsWith('read:');
+  if (toReader !== fromReader) return bookTransition((toReader ? next.key : prev).slice(5), toReader);
+  if (TABS.includes(prev) && TABS.includes(next.key) && prev !== next.key) return viewTransition('tab', () => route({ navigated: true, animate: true }));
+  if (prev !== next.key && !canVT()) return route({ navigated: true, enter: true });
+  if (prev !== next.key) return viewTransition('tab', () => route({ navigated: true }));
+  route({ navigated: true });
 }
 
 // ---------------- Share Target (Android) ----------------
@@ -373,14 +501,32 @@ async function handleShare() {
 
 // ---------------- Старт ----------------
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; if (!location.hash.startsWith('#/read')) route({ silent: true }); });
-window.addEventListener('hashchange', () => route({ navigated: true }));
+window.addEventListener('hashchange', onHashChange);
 window.addEventListener('offline', () => toast(t('offline')));
 
 (async function start() {
   document.documentElement.lang = lang;
   applyLook();
   await seedSample();
-  await route();
+  purgeTrash().catch(() => {});
+  // Приложение закрыли посреди книги — открываем её снова на том же месте
+  const q = new URLSearchParams(location.search);
+  const sharing = q.has('text') || q.has('url') || q.has('title');
+  if (!sharing && settings.onboarded && (!location.hash || location.hash === '#/')) {
+    try {
+      const last = JSON.parse(localStorage.getItem('fixa.session') || 'null');
+      const d = last?.id && Date.now() - last.at < 30 * 864e5 ? await getDoc(last.id) : null;
+      if (d && !d.deletedAt) history.replaceState(null, '', '#/read/' + d.id);
+    } catch {}
+  }
+  await route({ animate: true });
+  // Профиль: обновляем с сервера и синхронизируем облако в фоне
+  if (cachedMe()) refreshMe().then((me) => { if (me && settings.cloudSync) scheduleSync(3000); });
+  onAuth((me) => {
+    if (me) scheduleSync(1500);
+    const nav = document.querySelector('.tabbar');
+    if (nav && !location.hash.startsWith('#/read')) nav.replaceWith(tabBar(TABS.find((k) => k === view.key) || 'library'));
+  });
   const opens = countOpen();
   if (!settings.onboarded) onboarding();
   else if (opens > 1) maybeRemind('open');

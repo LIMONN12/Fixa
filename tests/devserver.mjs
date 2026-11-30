@@ -3,6 +3,8 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { join, extname, normalize } from 'node:path';
 import { installMockWeb } from './mockweb.mjs';
+import { createD1 } from './d1shim.mjs';
+import { handlePortal } from '../server/portal.js';
 
 const ROOT = new URL('../public/', import.meta.url).pathname;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -19,9 +21,9 @@ function parseHeaders(txt) {
   return rules;
 }
 
-export async function startServer(port = 0) {
+export async function startServer(port = 0, envExtra = {}) {
   installMockWeb();
-  const env = {};
+  const env = { DB: createD1(), ADMIN_TOKEN: 'test-admin-token', ...envExtra };
   const rules = parseHeaders(await readFile(join(ROOT, '_headers'), 'utf8'));
   const routes = {
     '/api/fetch': (await import('../functions/api/fetch.js')).onRequestPost,
@@ -32,11 +34,14 @@ export async function startServer(port = 0) {
     try {
       if (url.pathname.startsWith('/api/')) {
         const fn = routes[url.pathname];
-        if (!fn || req.method !== 'POST') { res.writeHead(405); return res.end(); }
         const body = await new Promise((r) => { const c = []; req.on('data', (d) => c.push(d)); req.on('end', () => r(Buffer.concat(c))); });
-        const request = new Request(url, { method: 'POST', headers: req.headers, body });
-        const out = await fn({ request, env });
-        res.writeHead(out.status, Object.fromEntries(out.headers));
+        const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !/^(host|connection|content-length|transfer-encoding)$/i.test(k)));
+        const request = new Request(url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body });
+        if (!fn && url.pathname === '/api/fetch') { res.writeHead(405); return res.end(); }
+        const out = fn ? (req.method === 'POST' ? await fn({ request, env }) : new Response(null, { status: 405 })) : await handlePortal(request, env, { waitUntil() {} });
+        const outHeaders = {};
+        out.headers.forEach((v, k) => { outHeaders[k] = k === 'set-cookie' ? v.replace(/; Secure/i, '') : v; });
+        res.writeHead(out.status, outHeaders);
         return res.end(Buffer.from(await out.arrayBuffer()));
       }
       let path = decodeURIComponent(url.pathname);
@@ -61,7 +66,8 @@ export async function startServer(port = 0) {
     }
   });
   await new Promise((r) => server.listen(port, '127.0.0.1', r));
-  return { server, url: `http://127.0.0.1:${server.address().port}`, env };
+  // localhost, а не 127.0.0.1: passkeys (WebAuthn) не работают на IP-адресах
+  return { server, url: `http://localhost:${server.address().port}`, env };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

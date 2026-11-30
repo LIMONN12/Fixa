@@ -60,6 +60,19 @@ const ICONS = {
   heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8Z',
   sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
   reset: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
+  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21a8 8 0 0 1 16 0',
+  cloud: 'M7 18a5 5 0 1 1 .9-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8H7Z',
+  upload: 'M12 21V9M7 14l5-5 5 5M5 3h14',
+  flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
+  key: 'M14 10a4 4 0 1 0-1.2 2.8L20 20M17 17l2-2M15 15l2-2',
+  logout: 'M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3',
+  shield: 'M12 3 4 6v6c0 5 3.4 8.5 8 9 4.6-.5 8-4 8-9V6l-8-3Z',
+  undo: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
+  scroll: 'M12 4v13M7 12l5 5 5-5M5 21h14',
+  minus: 'M5 12h14',
+  refresh: 'M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
 };
 
 export function icon(name, size = 22) {
@@ -83,7 +96,11 @@ export function sheet(content, { onClose, tall = false, peek = false, label } = 
   const panel = h('div', { class: 'sheet-panel', tabindex: '-1', autofocus: true }, grabber, content);
   dlg.append(panel);
   dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
-  dlg.addEventListener('close', () => { dlg.remove(); onClose?.(); retint(30); });
+  dlg.addEventListener('close', () => {
+    // Подсказки, показанные поверх листа, переживают его закрытие
+    dlg.querySelectorAll(':scope > .toast, :scope > .toast-action, :scope > .badge-toast, :scope > .confetti').forEach((el) => document.body.append(el));
+    dlg.remove(); onClose?.(); retint(30);
+  });
   dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
   let closing = false;
   function close() {
@@ -181,7 +198,7 @@ function enableDragToClose(dlg, panel, grabber, close) {
  * закрыл бы их собой) или в body.
  */
 export function overlayHost() {
-  const open = document.querySelectorAll('dialog[open]');
+  const open = document.querySelectorAll('dialog[open]:not(.closing):not(.closing-drag)');
   return open[open.length - 1] || document.body;
 }
 
@@ -202,4 +219,42 @@ export function haptic(ms = 8) { try { navigator.vibrate?.(ms); } catch {} }
 export function debounce(fn, ms) {
   let t;
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+/** Подсказка с кнопкой действия (например, «Отменить» после удаления) */
+let actionTimer;
+export function toastAction(msg, label, onAction, ms = 5000) {
+  document.querySelector('.toast-action')?.remove();
+  clearTimeout(actionTimer);
+  const el = h('div', { class: 'toast-action', role: 'status' },
+    h('span', { text: msg }),
+    h('button', { onClick: () => { el.remove(); clearTimeout(actionTimer); onAction(); } }, label));
+  overlayHost().append(el);
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('show')));
+  actionTimer = setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 300); }, ms);
+}
+
+/** Лист-подтверждение. Возвращает Promise<boolean> */
+export function confirmSheet({ title, text, ok, danger = false, cancel }) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    const s = sheet(h('div', { class: 'confirm' },
+      h('h3', { class: 'sheet-title', text: title }),
+      text ? h('p', { class: 'muted', text }) : null,
+      h('button', { class: 'btn big ' + (danger ? 'danger' : 'primary'), onClick: () => { finish(true); s.close(); } }, ok),
+      h('button', { class: 'btn big ghost', onClick: () => { finish(false); s.close(); } }, cancel)), { onClose: () => finish(false) });
+  });
+}
+
+/** Задержка анимации для списков: --i у первых элементов */
+export function stagger(items, max = 14) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  [...items].slice(0, max).forEach((el, i) => { el.style.setProperty('--i', i); el.classList.add('fx-rise'); });
+}
+
+/** replaceChildren без «null» в тексте: пропускает пустые элементы */
+export function fill(el, ...kids) {
+  el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+  return el;
 }

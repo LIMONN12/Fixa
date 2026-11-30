@@ -59,8 +59,23 @@ export function getContent(id) {
   return tx(['content'], 'readonly', (t) => req2p(t.objectStore('content').get(id)));
 }
 
+/**
+ * Сохранение карточки книги. В приложении бывает несколько копий одного документа в памяти
+ * (читалка, библиотека, облако), поэтому при записи не теряем то, что записал другой:
+ * облачные поля сохраняются, а место чтения берётся самое свежее.
+ */
 export function putDoc(doc) {
-  return tx(['docs'], 'readwrite', (t) => { t.objectStore('docs').put(doc); });
+  return tx(['docs'], 'readwrite', async (t) => {
+    const store = t.objectStore('docs');
+    const cur = await req2p(store.get(doc.id));
+    const next = { ...doc };
+    if (cur) {
+      for (const k of ['cloudId', 'cloudOwn', 'publishedAt', 'finishedAt']) if (next[k] == null && cur[k] != null) next[k] = cur[k];
+      if ((cur.posAt || 0) > (next.posAt || 0)) { next.pos = cur.pos; next.progress = cur.progress; next.posAt = cur.posAt; }
+      if ((cur.syncedPosAt || 0) > (next.syncedPosAt || 0)) next.syncedPosAt = cur.syncedPosAt;
+    }
+    store.put(next);
+  });
 }
 
 export function addDoc(doc, content) {

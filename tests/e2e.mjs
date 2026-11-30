@@ -28,6 +28,7 @@ const consoleErrors = [];
 page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
 page.on('pageerror', (e) => consoleErrors.push('pageerror: ' + e.message));
 await page.addInitScript(() => {
+  window.__fixaNoVT = true; // анимации переходов проверяются отдельно (e2e-portal.mjs)
   window.__csp = [];
   document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
 });
@@ -527,6 +528,7 @@ const sp = await sctx.newPage();
 sp.on('console', (m) => { if (m.type() === 'error') consoleErrors.push('stats: ' + m.text()); });
 sp.on('pageerror', (e) => consoleErrors.push('stats pageerror: ' + e.message));
 await sp.addInitScript(() => {
+  window.__fixaNoVT = true;
   window.__csp = [];
   document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
   if (localStorage.getItem('fixa.e2e')) return;

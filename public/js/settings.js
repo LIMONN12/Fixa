@@ -9,6 +9,8 @@ export const DEFAULTS = {
   theme: 'auto', brightness: 1, pageTurn: 'slide',
   // Прочее
   wpm: 350, onboarded: false, libraryView: 'list',
+  // Автопрокрутка в «Ленте» (слов в минуту) и облако
+  scrollWpm: 220, cloudSync: true,
 };
 
 // Темы как в Apple Books: светлые и тёмные фоны

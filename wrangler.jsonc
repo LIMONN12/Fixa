@@ -9,7 +9,9 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/api/*"]
   },
-  // Не стирать переменные, заданные в панели Cloudflare (PADDLE_ENV, PRICE_* и т.д.)
+  // База портала (профили, книги, облако). Создаётся автоматически при деплое
+  "d1_databases": [{ "binding": "DB", "database_name": "fixa-portal" }],
+  // Не стирать переменные и секреты, заданные в панели Cloudflare (ADMIN_TOKEN, QUOTA_MB)
   "keep_vars": true,
   "observability": { "enabled": true }
 }

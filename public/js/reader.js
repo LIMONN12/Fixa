@@ -1,6 +1,8 @@
 import { h, icon, sheet, debounce, haptic } from './ui.js';
+import { mirrorPos, applyMirror } from './positions.js';
+import { pushProgress } from './cloud.js';
 import { t, nf } from './i18n.js';
-import { bionicFragment, splitWords, mergeTokens, INVISIBLE } from './bionic.js';
+import { bionicFragment, splitWords, mergeTokens, INVISIBLE, countWords } from './bionic.js';
 import { settings, setSetting, onSettings } from './settings.js';
 import { getDoc, getContent, putDoc } from './db.js';
 import { openFlow } from './flow.js';
@@ -15,7 +17,9 @@ import { startSession, bookFinished } from './stats.js';
 export async function renderReader(root, id, ctx) {
   const doc = await getDoc(id);
   const content = doc && await getContent(id);
-  if (!doc || !content) { ctx.go('#/'); return () => {}; }
+  if (!doc || !content || doc.deletedAt) { ctx.go('#/'); return () => {}; }
+  // Быстрая копия места чтения могла оказаться свежее базы (приложение закрыли сразу после перелистывания)
+  applyMirror(doc);
 
   const chapters = content.chapters;
   const offsets = [];
@@ -28,12 +32,14 @@ export async function renderReader(root, id, ctx) {
   // ----- Каркас -----
   const progressFill = h('div', { class: 'progress-fill' });
   const timeLeft = h('span', { class: 'rd-time' });
+  const scrollBtn = h('button', { class: 'icon-btn', 'aria-label': t('autoscroll'), 'aria-pressed': 'false', hidden: settings.pageTurn !== 'scroll', onClick: () => layout?.autoscroll?.toggle() }, icon('scroll'));
   const bionicBtn = h('button', { class: 'icon-btn', 'aria-label': t('bionic'), 'aria-pressed': String(settings.bionic), onClick: () => { setSetting('bionic', !settings.bionic); haptic(); } }, icon('bold'));
   const bar = h('header', { class: 'rd-bar' },
     h('button', { class: 'icon-btn', 'aria-label': t('back'), onClick: () => ctx.go('#/') }, icon('back')),
     h('div', { class: 'rd-title' }, h('strong', { text: doc.title }), timeLeft),
     h('div', { class: 'rd-actions' },
       bionicBtn,
+      scrollBtn,
       h('button', { class: 'icon-btn', 'aria-label': t('flow'), onClick: startFlow }, icon('play')),
       chapters.length > 1 ? h('button', { class: 'icon-btn', 'aria-label': t('chapters'), onClick: showChapters }, icon('list')) : null,
       h('button', { class: 'icon-btn', 'aria-label': t('appearance'), onClick: () => appearanceSheet(ctx) }, icon('textsize'))),
@@ -41,7 +47,30 @@ export async function renderReader(root, id, ctx) {
   const body = h('div', { class: 'rd-body' });
   const foot = h('footer', { class: 'rd-foot' }, h('span', { class: 'rd-foot-ch' }), h('span', { class: 'rd-foot-page' }));
   const dimmer = h('div', { class: 'rd-dimmer', 'aria-hidden': 'true' });
-  const view = h('div', { class: 'reader-view' }, body, foot, bar, dimmer);
+  // Панель автопрокрутки: скорость в словах в минуту, касание экрана ставит на паузу
+  const asSpeed = h('span', { class: 'as-speed' });
+  const paintSpeed = () => { asSpeed.textContent = t('wpmN', { n: nf(settings.scrollWpm) }); };
+  let idleT = 0;
+  const wake = () => { asPill.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => asPill.classList.add('idle'), 3000); };
+  const speedStep = (d) => { setSetting('scrollWpm', Math.max(60, Math.min(800, settings.scrollWpm + d))); paintSpeed(); haptic(); wake(); };
+  const asPill = h('div', { class: 'as-pill', hidden: true, role: 'toolbar', 'aria-label': t('autoscroll') },
+    h('button', { class: 'as-btn', 'aria-label': t('slower'), onClick: () => speedStep(-20) }, icon('minus', 18)),
+    asSpeed,
+    h('button', { class: 'as-btn', 'aria-label': t('faster'), onClick: () => speedStep(20) }, icon('plus', 18)),
+    h('button', { class: 'as-btn as-stop', 'aria-label': t('stopAutoscroll'), onClick: () => layout?.autoscroll?.stop() }, icon('pause', 18)));
+  const onAuto = (running) => {
+    scrollBtn.setAttribute('aria-pressed', String(running));
+    asPill.hidden = !running;
+    if (running) {
+      paintSpeed(); wake();
+      setTimeout(() => { if (layout?.autoscroll?.running) view.classList.add('immersive'); }, 1200);
+    } else {
+      clearTimeout(idleT);
+      view.classList.remove('immersive'); // после остановки снова видна панель
+    }
+  };
+  const view = h('div', { class: 'reader-view' }, body, foot, bar, asPill, dimmer);
+  view.addEventListener('pointerdown', () => { if (!asPill.hidden) wake(); }, { passive: true });
   root.replaceChildren(view);
 
   // Язык текста нужен браузеру для правильных переносов слов
@@ -51,8 +80,21 @@ export async function renderReader(root, id, ctx) {
   let pos = { ch: Math.min(doc.pos?.ch || 0, chapters.length - 1), p: doc.pos?.p || 0 };
 
   const save = debounce(() => putDoc(doc), 500);
-  // Учёт чтения: время + прочитанные слова (по продвижению вперёд, без скачков по оглавлению)
-  const session = startSession();
+  // Мгновенная копия места в localStorage (не чаще 4 раз в секунду) и сохранение при сворачивании
+  let mirrorT = 0;
+  const mirrorSoon = () => { if (!mirrorT) mirrorT = setTimeout(() => { mirrorT = 0; mirrorPos(doc); }, 250); };
+  const flush = () => {
+    clearTimeout(mirrorT); mirrorT = 0;
+    mirrorPos(doc);
+    putDoc(doc).catch(() => {});
+    if (doc.cloudId) pushProgress([doc], { keepalive: true }).catch(() => {});
+  };
+  const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
+  document.addEventListener('visibilitychange', onHide);
+  addEventListener('pagehide', flush);
+  // Учёт чтения: время + прочитанные слова (по продвижению вперёд, без скачков по оглавлению).
+  // Во время автопрокрутки человек не касается экрана, но читает — время идёт.
+  const session = startSession({ always: () => !!layout?.autoscroll?.running });
   let lastProgress = null;
   let skipDelta = false;
   function countProgress() {
@@ -67,6 +109,7 @@ export async function renderReader(root, id, ctx) {
     pos = { ch, p };
     const g = (offsets[ch] || 0) + p;
     doc.pos = { ch, p };
+    doc.posAt = Date.now();
     doc.progress = total > 1 ? Math.min(1, g / (total - 1)) : 1;
     if (pageInfo?.atEnd && ch === chapters.length - 1) doc.progress = 1;
     progressFill.style.transform = `scaleX(${doc.progress})`;
@@ -76,6 +119,7 @@ export async function renderReader(root, id, ctx) {
     foot.lastChild.textContent = pageInfo ? t('pageOf', { a: pageInfo.page + 1, b: pageInfo.pages }) : Math.round(doc.progress * 100) + '%';
     countProgress();
     save();
+    mirrorSoon();
     if (doc.progress >= 1) finished();
   }
 
@@ -97,8 +141,10 @@ export async function renderReader(root, id, ctx) {
     layout?.destroy();
     body.replaceChildren();
     view.classList.toggle('paged', settings.pageTurn !== 'scroll');
+    scrollBtn.hidden = settings.pageTurn !== 'scroll';
+    onAuto(false);
     layout = settings.pageTurn === 'scroll'
-      ? createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang })
+      ? createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, onAuto })
       : createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, mode: () => settings.pageTurn, onTurned: () => session.page() });
   }
   mountLayout();
@@ -161,13 +207,16 @@ export async function renderReader(root, id, ctx) {
     if (flowCtl) { try { flowCtl.close(); } catch {} }
     session.stop();
     off(); layout?.destroy();
+    clearTimeout(idleT);
     document.removeEventListener('keydown', onKey);
-    putDoc(doc);
+    document.removeEventListener('visibilitychange', onHide);
+    removeEventListener('pagehide', flush);
+    flush();
   };
 }
 
 /** Режим «Лента»: непрерывная прокрутка с подгрузкой глав */
-function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome, start, docLang }) {
+function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome, start, docLang, onAuto }) {
   const article = h('article', { class: 'rd-text', lang: docLang || null });
   const scroller = h('main', { class: 'reader', tabindex: '-1' }, article);
   body.append(scroller);
@@ -194,8 +243,9 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
       const y = el.getBoundingClientRect().top;
       if (y < topY) { topY = y; top = el; }
     }
-    if (top) setPos(Number(top.dataset.ch), Number(top.dataset.p));
+    if (top) { topCh = Number(top.dataset.ch); setPos(topCh, Number(top.dataset.p)); }
   }, { root: scroller, rootMargin: '-60px 0px -60% 0px' });
+  let topCh = start.ch;
   const observe = (sec) => sec.querySelectorAll('p[data-p]').forEach((p) => io.observe(p));
   const unobserve = (sec) => sec.querySelectorAll('p[data-p]').forEach((p) => { io.unobserve(p); visible.delete(p); });
 
@@ -210,6 +260,7 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
       const hgt = first.el.offsetHeight;
       unobserve(first.el); first.el.remove();
       scroller.scrollTop -= hgt;
+      if (auto) auto.pos -= hgt;
       prevBtn.hidden = rendered[0].ch === 0;
     }
   }
@@ -219,6 +270,7 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
     const before = scroller.scrollHeight;
     article.insertBefore(el, rendered[0].el);
     scroller.scrollTop += scroller.scrollHeight - before;
+    if (auto) auto.pos += scroller.scrollHeight - before;
     rendered.unshift({ ch: ci, el });
     observe(el);
     prevBtn.hidden = ci === 0;
@@ -233,6 +285,7 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
     const target = el.querySelector(`p[data-p="${Number(p)}"]`);
     requestAnimationFrame(() => {
       scroller.scrollTop = target && p > 0 ? target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 90 : 0;
+      if (auto) auto.pos = scroller.scrollTop;
     });
     setPos(ch, p);
   }
@@ -254,8 +307,80 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
   jumpTo(start.ch, start.p);
   scroller.focus({ preventScroll: true });
 
+  // ----- Автопрокрутка -----
+  // Скорость задаётся в словах в минуту и пересчитывается в пиксели по плотности текста текущей главы,
+  // поэтому она не зависит от шрифта и полей. Позиция копится с дробной частью — движение плавное.
+  const density = new WeakMap();
+  function wordsPerPx() {
+    const sec = (rendered.find((r) => r.ch === topCh) || rendered[0])?.el;
+    if (!sec) return 0.25;
+    let d = density.get(sec);
+    if (!d) {
+      let words = 0;
+      sec.querySelectorAll('p[data-p]').forEach((el) => { words += countWords(el.textContent); });
+      d = words / Math.max(1, sec.offsetHeight);
+      if (d > 0) density.set(sec, d);
+    }
+    return Math.min(2, Math.max(0.02, d || 0.25));
+  }
+  let auto = null;
+  function startAuto() {
+    if (auto) return;
+    const a = { pos: scroller.scrollTop, last: 0, userUntil: 0, touching: false, raf: 0 };
+    const markUser = () => { a.userUntil = performance.now() + 900; };
+    const onScroll = () => { if (Math.abs(scroller.scrollTop - a.pos) > 1.5) { markUser(); a.pos = scroller.scrollTop; } };
+    const down = () => { a.touching = true; };
+    const up = () => { if (a.touching) { a.touching = false; markUser(); a.pos = scroller.scrollTop; } };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    scroller.addEventListener('pointerdown', down, { passive: true });
+    scroller.addEventListener('wheel', markUser, { passive: true });
+    scroller.addEventListener('touchmove', markUser, { passive: true });
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+    a.off = () => {
+      scroller.removeEventListener('scroll', onScroll);
+      scroller.removeEventListener('pointerdown', down);
+      scroller.removeEventListener('wheel', markUser);
+      scroller.removeEventListener('touchmove', markUser);
+      removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', up);
+    };
+    const step = (ts) => {
+      if (auto !== a) return;
+      const dt = a.last ? Math.min(100, ts - a.last) : 16;
+      a.last = ts;
+      const hold = a.touching || ts < a.userUntil || document.hidden || document.querySelector('dialog[open], .flow');
+      if (hold) a.pos = scroller.scrollTop;
+      else {
+        const max = scroller.scrollHeight - scroller.clientHeight;
+        a.pos = Math.min(max, a.pos + (settings.scrollWpm / 60 / wordsPerPx()) * (dt / 1000));
+        scroller.scrollTop = a.pos;
+        const lastCh = rendered[rendered.length - 1]?.ch;
+        if (a.pos >= max - 1 && lastCh === chapters.length - 1) { stopAuto(); return; }
+      }
+      a.raf = requestAnimationFrame(step);
+    };
+    auto = a;
+    a.raf = requestAnimationFrame(step);
+    onAuto?.(true);
+  }
+  function stopAuto() {
+    if (!auto) return;
+    cancelAnimationFrame(auto.raf);
+    auto.off();
+    auto = null;
+    onAuto?.(false);
+  }
+  const autoscroll = {
+    get running() { return !!auto; },
+    start: startAuto,
+    stop: stopAuto,
+    toggle() { if (auto) stopAuto(); else startAuto(); },
+  };
+
   return {
     kind: 'scroll',
+    autoscroll,
     jumpTo,
     relayout() {
       // Перерисовка с сохранением абзаца
@@ -267,6 +392,6 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
       if (e.key === ' ' || e.key === 'PageDown' || e.key === 'ArrowDown') { e.preventDefault(); scroller.scrollBy({ top: (e.shiftKey ? -1 : 1) * scroller.clientHeight * 0.85, behavior: 'smooth' }); }
       else if (e.key === 'PageUp' || e.key === 'ArrowUp') { e.preventDefault(); scroller.scrollBy({ top: -scroller.clientHeight * 0.85, behavior: 'smooth' }); }
     },
-    destroy() { io.disconnect(); endIo.disconnect(); unsub(); },
+    destroy() { stopAuto(); io.disconnect(); endIo.disconnect(); unsub(); },
   };
 }

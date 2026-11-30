@@ -214,5 +214,23 @@ export function startSession({ always = () => false } = {}) {
   };
 }
 
+/** Объединить со статистикой из резервной копии (берём большее) */
+export function mergeStats(o) {
+  if (!o || typeof o !== 'object' || !o.days || typeof o.days !== 'object') return;
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0);
+  for (const [k, d] of Object.entries(o.days)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !d || typeof d.ms !== 'number') continue;
+    const cur = stats.days[k];
+    if (!cur || cur.ms < d.ms) stats.days[k] = { ms: n(d.ms), words: n(d.words), pages: n(d.pages), flow: n(d.flow), ...(d.met ? { met: true } : {}) };
+  }
+  for (const [k, v] of Object.entries(o.unlocked || {})) if (!stats.unlocked[k] && typeof v === 'number') stats.unlocked[k] = v;
+  stats.booksFinished = Math.max(stats.booksFinished, n(o.booksFinished));
+  stats.bestStreak = Math.max(stats.bestStreak || 0, n(o.bestStreak));
+  stats.flowBest = Math.max(stats.flowBest || 0, n(o.flowBest));
+  if (Array.isArray(o.tests) && !stats.tests.length) stats.tests = o.tests.filter((x) => x && typeof x.normal === 'number').slice(-20);
+  save(true);
+  emit('change');
+}
+
 /** Для тестов и отладки */
 export function _resetStats() { Object.assign(stats, DEF()); save(true); }
