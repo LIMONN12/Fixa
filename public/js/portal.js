@@ -9,11 +9,16 @@ import { listDocs } from './db.js';
 import { publishDoc, fetchBook, localByCloudId, syncNow, restoreMissing, cloudState, onCloud, compressionSupported } from './cloud.js';
 import { CONFIG } from './config.js';
 
+export const GENRES = ['fiction', 'classics', 'fantasy', 'scifi', 'detective', 'romance', 'adventure', 'nonfiction', 'science', 'history', 'psychology', 'business', 'education', 'kids', 'poetry', 'other'];
+const LANG_NAMES = { en: 'English', ru: 'Русский', uk: 'Українська', de: 'Deutsch', fr: 'Français', es: 'Español', pl: 'Polski', ro: 'Română' };
 const pcover = (b, cls) => coverEl({ id: 'p:' + b.id, title: b.title, author: b.author }, cls);
+/** Имя с отметкой команды Fixa (модераторы) */
+export const nameEl = (u, tag = 'strong') => h(tag, { class: 'uname' }, u?.name || '', u?.staff ? h('span', { class: 'staff', title: t('staffBadge'), 'aria-label': t('staffBadge') }, icon('shield', 13)) : null);
+const openAdmin = (fn) => import('./admin.js').then(fn).catch(() => toast(t('errGeneric')));
 const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1).replace(/\.0$/, '')} ${t('mb')}` : `${Math.max(1, Math.round(n / 1024))} ${t('kb')}`);
 const readTime = (words) => fmtDuration((words / Math.max(100, settings.wpm)) * 60000);
 const rtf = () => new Intl.RelativeTimeFormat(lang, { numeric: 'auto' });
-function ago(ms) {
+export function ago(ms) {
   const s = (ms - Date.now()) / 1000;
   if (Math.abs(s) < 60) return rtf().format(Math.round(s), 'second');
   if (Math.abs(s) < 3600) return rtf().format(Math.round(s / 60), 'minute');
@@ -47,7 +52,9 @@ function bookCard(b, onOpen) {
       b.author ? h('span', { class: 'pcard-author', text: b.author }) : null,
       h('span', { class: 'pcard-meta' },
         avatarEl(b.owner, 18), h('span', { class: 'pcard-owner', text: b.owner?.name || '' }),
+        b.featured ? h('span', { class: 'pcard-stat feat-mark', title: t('featuredTitle') }, icon('star', 13)) : null,
         h('span', { class: 'pcard-stat' }, icon('heart', 13), nf(b.likes)),
+        b.comments ? h('span', { class: 'pcard-stat' }, icon('chat', 13), nf(b.comments)) : null,
         h('span', { class: 'pcard-stat' }, icon('download', 13), nf(b.downloads)))));
 }
 
@@ -63,38 +70,100 @@ function shareLink(b) {
 }
 
 // ---------------- Каталог ----------------
+const SORTS = [['new', 'sortNew'], ['trend', 'sortTrend'], ['top', 'sortBest'], ['feed', 'sortFeed']];
+const store = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} };
+const stored = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+
+/** Колокольчик с числом непрочитанных уведомлений */
+function bellButton(ctx) {
+  const me = cachedMe();
+  if (!me) return null;
+  return h('button', { class: 'icon-btn tinted bell', 'aria-label': t('notifications') + (me.unread ? ` (${me.unread})` : ''), onClick: () => notesSheet(ctx) },
+    icon('bell'), me.unread ? h('span', { class: 'dot', text: me.unread > 9 ? '9+' : String(me.unread) }) : null);
+}
+
+/** Объявление от команды: закрывается, пока не появится новое */
+function noticeEl(site) {
+  const n = site?.notice;
+  if (!n || stored('fixa.notice') === String(n.id)) return null;
+  const el = h('section', { class: 'notice', role: 'status' },
+    h('span', { class: 'notice-ic' }, icon('bell', 18)),
+    h('div', {}, h('strong', { text: t('noticeTitle') }), h('p', { text: n.text })),
+    h('button', { class: 'icon-btn', 'aria-label': t('dismiss'), onClick: () => { store('fixa.notice', String(n.id)); el.remove(); } }, icon('close', 18)));
+  return el;
+}
+
 export function renderPortal(root, ctx, { sub = '', animate = false } = {}) {
-  let sort = sessionStorage.getItem('fixa.psort') === 'top' ? 'top' : 'new';
+  let sort = SORTS.some(([k]) => k === sessionStorage.getItem('fixa.psort')) ? sessionStorage.getItem('fixa.psort') : 'new';
+  if (sort === 'feed' && !cachedMe()) sort = 'new';
+  let genre = '', blang = stored('fixa.plang');
   let q = '', offset = 0, seq = 0;
   const list = h('div', { class: 'plist' });
-  const state = h('div');
+  const state = h('div', { class: 'slot-block' });
+  const top = h('div', { class: 'portal-top' });
   const more = h('button', { class: 'btn more', hidden: true, onClick: () => load(false) }, t('showMore'));
   const input = h('input', { type: 'search', placeholder: t('portalSearch'), 'aria-label': t('portalSearch'), enterkeyhint: 'search' });
   input.addEventListener('input', debounce(() => { q = input.value.trim(); load(true); }, 300));
-  const seg = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('sort') }, [['new', t('sortNew')], ['top', t('sortTop')]].map(([k, label]) =>
-    h('button', { role: 'radio', 'aria-checked': String(sort === k), onClick: (e) => {
+  const setSort = (k) => {
+    sort = k;
+    sessionStorage.setItem('fixa.psort', k);
+    seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.k === k)));
+    load(true);
+  };
+  const seg = h('div', { class: 'segmented seg-4', role: 'radiogroup', 'aria-label': t('sort') }, SORTS.map(([k, label]) =>
+    h('button', { role: 'radio', 'aria-checked': String(sort === k), dataset: { k }, onClick: () => {
       if (sort === k) return;
-      sort = k;
-      sessionStorage.setItem('fixa.psort', k);
-      seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b === e.currentTarget)));
+      if (k === 'feed') requireSignIn(t('signInToFollow'), () => setSort(k)); else setSort(k);
+    } }, t(label))));
+  // Язык книг и жанры — одной прокручиваемой строкой
+  const langSel = h('select', { class: 'gchip gsel', 'aria-label': t('language') }, h('option', { value: '', text: t('langAll') }),
+    Object.entries(LANG_NAMES).map(([k, name]) => h('option', { value: k, text: name, selected: k === blang })));
+  langSel.addEventListener('change', () => { blang = langSel.value; store('fixa.plang', blang); langSel.classList.toggle('on', !!blang); load(true); });
+  langSel.classList.toggle('on', !!blang);
+  const chips = h('div', { class: 'gchips', role: 'group', 'aria-label': t('genre') }, langSel,
+    [['', t('genreAll')], ...GENRES.map((g) => [g, t('g_' + g)])].map(([k, label]) => h('button', { class: 'gchip', 'aria-pressed': String(k === genre), dataset: { g: k }, onClick: () => {
+      if (genre === k) return;
+      genre = k;
+      chips.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.g === k)));
       load(true);
     } }, label)));
+  const bellSlot = h('span', { class: 'slot' }, bellButton(ctx));
   const header = h('header', { class: 'lib-bar' },
     h('h1', { text: t('portal') }),
+    h('button', { class: 'icon-btn tinted', 'aria-label': t('randomBook'), onClick: randomBook }, icon('dice')),
+    bellSlot,
     h('button', { class: 'icon-btn tinted', 'aria-label': t('publish'), onClick: () => pickToPublish(ctx) }, icon('upload')),
     meButton(ctx));
   const page = h('div', { class: 'page portal' }, header,
-    h('main', { class: 'lib-main' }, h('label', { class: 'search' }, icon('search', 18), input), seg, state, list, more), ctx.tabBar('portal'));
+    h('main', { class: 'lib-main' }, h('label', { class: 'search' }, icon('search', 18), input), seg, chips, top, state, list, more), ctx.tabBar('portal'));
   fill(root, page);
+  const offAuth = onAuth(() => fill(bellSlot, bellButton(ctx)));
+  if (cachedMe()) refreshMe();
+
+  async function randomBook(e) {
+    const btn = e.currentTarget;
+    btn.classList.remove('roll'); void btn.offsetWidth; btn.classList.add('roll');
+    haptic(8);
+    try { ctx.go('#/portal/b/' + (await api('/api/books/random' + (blang ? '?lang=' + blang : ''))).id); }
+    catch (err) { toast(err.code === 'not_found' ? t('portalEmpty') : errorText(err)); }
+  }
+
+  function featuredEl(books) {
+    if (!books?.length) return null;
+    return h('section', { class: 'feat' },
+      h('h4', { class: 'ap-title' }, icon('star', 14), t('featuredTitle')),
+      h('div', { class: 'feat-row' }, books.map((b) => h('button', { class: 'feat-card', onClick: () => ctx.go('#/portal/b/' + b.id) },
+        pcover(b, 'cover-feat'), h('strong', { text: b.title }), h('small', { class: 'muted', text: b.author || b.owner?.name || '' })))));
+  }
 
   async function load(reset) {
     const my = ++seq;
     if (reset) { offset = 0; fill(state, ); fill(list, ...Array.from({ length: 5 }, skeleton)); more.hidden = true; }
     more.disabled = true;
     try {
-      const d = await api(`/api/books?sort=${sort}&offset=${offset}&q=${encodeURIComponent(q)}`);
+      const d = await api(`/api/books?sort=${sort}&offset=${offset}&q=${encodeURIComponent(q)}${genre ? '&genre=' + genre : ''}${blang ? '&lang=' + blang : ''}`);
       if (my !== seq) return;
-      if (reset) fill(list, );
+      if (reset) { fill(list, ); fill(top, noticeEl(d.site), sort === 'feed' ? null : featuredEl(d.featured)); }
       const cards = d.books.map((b) => bookCard(b, (x) => ctx.go('#/portal/b/' + x.id)));
       list.append(...cards);
       if (reset && animate) { stagger(cards, 10); animate = false; }
@@ -102,16 +171,20 @@ export function renderPortal(root, ctx, { sub = '', animate = false } = {}) {
       more.hidden = d.next == null;
       more.disabled = false;
       if (!list.children.length) {
-        fill(state, h('div', { class: 'pstate' },
-          h('div', { class: 'empty-ic' }, icon('globe', 36)),
-          h('h2', { text: q ? t('portalNothing') : t('portalEmpty') }),
-          q ? null : h('p', { class: 'muted', text: t('portalEmptyText') }),
-          q ? null : h('button', { class: 'btn primary', onClick: () => pickToPublish(ctx) }, icon('upload', 18), t('publishFirst'))));
+        const plain = !q && !genre && !blang;
+        fill(state, sort === 'feed'
+          ? h('div', { class: 'pstate' }, h('div', { class: 'empty-ic' }, icon('users', 36)), h('h2', { text: t('feedEmpty') }), h('p', { class: 'muted', text: t('feedEmptyText') }))
+          : h('div', { class: 'pstate' },
+            h('div', { class: 'empty-ic' }, icon('globe', 36)),
+            h('h2', { text: plain && sort !== 'trend' ? t('portalEmpty') : t('portalNothing') }),
+            plain ? h('p', { class: 'muted', text: t('portalEmptyText') }) : null,
+            plain ? h('button', { class: 'btn primary', onClick: () => pickToPublish(ctx) }, icon('upload', 18), t('publishFirst')) : null));
       }
     } catch (e) {
       if (my !== seq) return;
       fill(list, );
       more.hidden = true;
+      if (e.code === 'auth_required' && sort === 'feed') { setSort('new'); return; }
       fill(state, stateEl(e, () => load(true)));
     }
   }
@@ -128,7 +201,7 @@ export function renderPortal(root, ctx, { sub = '', animate = false } = {}) {
     } else open?.close();
   }
   if (sub) onSub(sub);
-  return { cleanup: () => { seq++; }, onSub };
+  return { cleanup: () => { seq++; offAuth(); }, onSub };
 }
 
 // ---------------- Страница книги ----------------
@@ -191,40 +264,58 @@ export function bookSheet(id, ctx, { onChange, onClose } = {}) {
 
     const chips = h('div', { class: 'pchips' },
       h('span', { class: 'chip' }, icon('download', 14), nf(b.downloads)),
+      b.genre ? h('span', { class: 'chip', text: t('g_' + b.genre) }) : null,
+      b.featured ? h('span', { class: 'chip feat-chip' }, icon('star', 14), t('featuredTitle')) : null,
       b.words ? h('span', { class: 'chip', text: '≈ ' + readTime(b.words) }) : null,
       b.lang ? h('span', { class: 'chip', text: b.lang.toUpperCase() }) : null,
       h('span', { class: 'chip', text: fmtSize(b.size) }),
       b.visibility === 'private' ? h('span', { class: 'chip warn' }, icon('lock', 14), t('private')) : null,
-      b.status === 'hidden' ? h('span', { class: 'chip warn', text: t('hiddenByReports') }) : null);
+      b.status === 'hidden' ? h('span', { class: 'chip warn', text: t('hiddenByReports') }) : null,
+      b.status === 'pending' ? h('span', { class: 'chip warn' }, icon('clock', 14), t('pendingReview')) : null);
 
     const actions = h('div', { class: 'pactions' },
       likeBtn,
       h('button', { class: 'pill-btn', onClick: () => shareLink(b) }, icon('share', 18), h('span', { text: t('share') })),
       d.own ? null : h('button', { class: 'pill-btn', onClick: () => reportSheet(id) }, icon('flag', 18), h('span', { text: t('report') })));
 
+    const mod = async (action, done) => {
+      try { await api('/api/admin/books/' + id, { method: 'POST', body: { action } }); toast(t(done)); onChange?.(); if (action === 'remove') s.close(); else load(); }
+      catch (e) { toast(errorText(e)); }
+    };
+    const row = (ic, label, onClick, cls = '') => h('button', { class: 'group-row ' + cls, onClick }, icon(ic), label);
     const tools = d.own || d.canModerate ? h('section', { class: 'group' },
-      d.own ? h('button', { class: 'group-row', onClick: async () => {
+      d.own ? row('pen', t('editDetails'), () => editBookSheet(b, () => { onChange?.(); load(); })) : null,
+      d.own ? row(b.visibility === 'public' ? 'lock' : 'globe', t(b.visibility === 'public' ? 'makePrivate' : 'makePublic'), async () => {
         const vis = b.visibility === 'public' ? 'private' : 'public';
-        try { await api('/api/books/' + id, { method: 'PATCH', body: { visibility: vis } }); toast(t(vis === 'public' ? 'madePublic' : 'madePrivate')); onChange?.(); load(); }
-        catch (e) { toast(errorText(e)); }
-      } }, icon(b.visibility === 'public' ? 'lock' : 'globe'), t(b.visibility === 'public' ? 'makePrivate' : 'makePublic')) : null,
-      d.canModerate && (b.status === 'hidden' || b.reports > 0) ? h('button', { class: 'group-row', onClick: async () => {
-        try { await api('/api/admin/books/' + id, { method: 'POST', body: { action: 'restore' } }); toast(t('modRestored')); onChange?.(); load(); }
-        catch (e) { toast(errorText(e)); }
-      } }, icon('undo'), t('modRestore')) : null,
-      h('button', { class: 'group-row danger', onClick: async () => {
+        try {
+          const r = await api('/api/books/' + id, { method: 'PATCH', body: { visibility: vis } });
+          toast(t(r.book.status === 'pending' ? 'pendingToast' : vis === 'public' ? 'madePublic' : 'madePrivate'), r.book.status === 'pending' ? 4200 : undefined); onChange?.(); load();
+        } catch (e) { toast(errorText(e)); }
+      }) : null,
+      d.canModerate && (b.status !== 'ok' || b.reports > 0) ? row(b.status === 'pending' ? 'check' : 'undo', t(b.status === 'pending' ? 'modApprove' : 'modRestore'), () => mod('restore', 'modRestored')) : null,
+      d.canModerate && b.status === 'ok' && b.visibility === 'public' ? row('eye', t('modHide'), () => mod('hide', 'modDone')) : null,
+      d.canModerate && b.status === 'ok' && b.visibility === 'public' ? row('star', t(b.featured ? 'modUnfeature' : 'modFeature'), () => mod(b.featured ? 'unfeature' : 'feature', 'modDone')) : null,
+      d.canModerate && !d.own && b.ownerId ? row('user', t('modOwner'), () => openAdmin((m) => m.userCard(b.ownerId, ctx))) : null,
+      row('trash', t('deleteFromPortal'), async () => {
         if (!(await confirmSheet({ title: t('deleteFromPortal'), text: t('deleteFromPortalText'), ok: t('delete'), cancel: t('cancel'), danger: true }))) return;
         try { await api('/api/books/' + id, { method: 'DELETE' }); toast(t('deletedFromPortal')); s.close(); onChange?.(); }
         catch (e) { toast(errorText(e)); }
-      } }, icon('trash'), t('deleteFromPortal'))) : null;
+      }, 'danger')) : null;
+
+    const moreBooks = d.more?.length ? h('section', { class: 'feat' },
+      h('h4', { class: 'ap-title', text: t('moreFrom', { name: b.owner.name }) }),
+      h('div', { class: 'feat-row' }, d.more.map((x) => h('button', { class: 'feat-card', onClick: () => { s.close(); setTimeout(() => ctx.go('#/portal/b/' + x.id), 200); } },
+        pcover(x, 'cover-feat'), h('strong', { text: x.title }), h('small', { class: 'muted', text: x.author || '' }))))) : null;
 
     fill(body, 
       h('div', { class: 'pbook-head' }, pcover(b, 'cover-pbig'),
         h('div', { class: 'pbook-titles' }, h('h2', { text: b.title }), b.author ? h('p', { class: 'muted', text: b.author }) : null)),
-      main, actions, chips,
+      b.visibility === 'private' && !d.own ? null : main, actions, chips,
       b.description ? h('p', { class: 'pbook-desc', text: b.description }) : null,
       h('button', { class: 'owner-row', onClick: () => { s.close(); ctx.go('#/u/' + b.owner.handle); } },
-        avatarEl(b.owner, 38), h('span', {}, h('strong', { text: b.owner.name }), h('small', { class: 'muted', text: '@' + b.owner.handle })), h('span', { class: 'chev', text: '›' })),
+        avatarEl(b.owner, 38), h('span', {}, nameEl(b.owner), h('small', { class: 'muted', text: '@' + b.owner.handle })), h('span', { class: 'chev', text: '›' })),
+      b.visibility === 'public' && b.status === 'ok' ? commentsSection(id, b, d, ctx, s) : null,
+      moreBooks,
       tools,
       h('p', { class: 'muted small center', text: t('publishedOn', { d: new Date(b.created * 1000).toLocaleDateString(lang) }) }));
     stagger(body.children, 8);
@@ -232,9 +323,134 @@ export function bookSheet(id, ctx, { onChange, onClose } = {}) {
   return s;
 }
 
-function reportSheet(id) {
+// ---------------- Комментарии ----------------
+function commentsSection(bookId, b, d, ctx, bookDlg) {
+  let total = b.comments || 0, next = null, replyTo = null;
+  const title = h('h4', { class: 'ap-title' });
+  const paintTitle = () => fill(title, icon('chat', 14), `${t('comments')} · ${nf(Math.max(0, total))}`);
+  const listEl = h('div', { class: 'cmt-list' });
+  const empty = h('p', { class: 'muted small cmt-empty', text: t('commentsEmpty'), hidden: true });
+  const more = h('button', { class: 'btn small more', hidden: true, onClick: () => load() }, t('showMore'));
+  const area = h('textarea', { class: 'input cmt-input', rows: 1, maxlength: 1000, placeholder: t('commentPh'), 'aria-label': t('commentPh'), enterkeyhint: 'send' });
+  const grow = () => { area.style.height = 'auto'; area.style.height = Math.min(160, area.scrollHeight + 2) + 'px'; };
+  area.addEventListener('input', () => { grow(); send.disabled = !area.value.trim(); });
+  const replyBar = h('div', { class: 'cmt-reply', hidden: true });
+  const setReply = (m) => {
+    replyTo = m;
+    replyBar.hidden = !m;
+    if (m) { fill(replyBar, icon('undo', 14), h('span', { text: t('replyingTo', { name: m.user.name }) }), h('button', { class: 'icon-btn', 'aria-label': t('cancel'), onClick: () => setReply(null) }, icon('close', 16))); area.focus(); }
+  };
+  const send = h('button', { class: 'icon-btn cmt-send', disabled: true, 'aria-label': t('send'), onClick: () => requireSignIn(t('signInToComment'), async () => {
+    const text = area.value.trim();
+    if (!text) return;
+    send.disabled = true;
+    try {
+      const r = await api(`/api/books/${bookId}/comments`, { method: 'POST', body: { body: text, parent: replyTo?.id } });
+      area.value = ''; grow(); setReply(null);
+      total = r.total; paintTitle(); empty.hidden = true;
+      const el = item(r.comment);
+      listEl.prepend(el);
+      el.classList.add('fresh');
+      haptic(10);
+    } catch (e) { toast(errorText(e)); send.disabled = false; }
+  }) }, icon('send', 20));
+  const me = cachedMe();
+  const form = !d.commentsOpen && !d.canModerate ? h('p', { class: 'muted small', text: t('commentsClosed') })
+    : me?.banned || me?.muted ? h('p', { class: 'muted small', text: t(me.banned ? 'errBanned' : 'errMuted') })
+      : h('div', { class: 'cmt-form' }, replyBar, h('div', { class: 'cmt-row' }, me ? avatarEl(me, 32) : null, area, send));
+
+  function item(m) {
+    const el = h('article', { class: 'cmt' },
+      h('button', { class: 'cmt-av', 'aria-label': '@' + m.user.handle, onClick: () => { bookDlg.close(); setTimeout(() => ctx.go('#/u/' + m.user.handle), 200); } }, avatarEl(m.user, 32)),
+      h('div', { class: 'cmt-main' },
+        h('div', { class: 'cmt-head' }, nameEl(m.user), h('small', { class: 'muted', text: ago(m.created * 1000) })),
+        m.replyTo ? h('small', { class: 'cmt-to' }, icon('undo', 12), m.replyTo.name) : null,
+        h('p', { class: 'cmt-body', text: m.body }),
+        h('div', { class: 'cmt-actions' },
+          h('button', { onClick: () => requireSignIn(t('signInToComment'), () => setReply(m)) }, t('reply')),
+          m.canDelete ? h('button', { onClick: async () => {
+            if (!(await confirmSheet({ title: t('deleteComment'), text: t('deleteCommentText'), ok: t('delete'), cancel: t('cancel'), danger: true }))) return;
+            try { await api('/api/comments/' + m.id, { method: 'DELETE' }); el.remove(); total--; paintTitle(); empty.hidden = !!listEl.children.length; toast(t('commentDeleted')); }
+            catch (e) { toast(errorText(e)); }
+          } }, t('delete')) : null,
+          m.own ? null : h('button', { 'aria-label': t('reportComment'), onClick: () => requireSignIn(t('reportComment'), () => reportSheet(m.id, 'comment')) }, icon('flag', 13)))));
+    return el;
+  }
+
+  async function load() {
+    more.disabled = true;
+    try {
+      const r = await api(`/api/books/${bookId}/comments${next ? '?before=' + next : ''}`);
+      listEl.append(...r.comments.map(item));
+      next = r.next; more.hidden = !next; more.disabled = false;
+      total = r.total; paintTitle();
+      empty.hidden = !!listEl.children.length;
+    } catch { more.hidden = true; }
+  }
+  paintTitle();
+  load();
+  return h('section', { class: 'cmts' }, title, form, empty, listEl, more);
+}
+
+// ---------------- Уведомления ----------------
+export function notesSheet(ctx) {
+  const body = h('div', { class: 'menu notes' }, h('h3', { class: 'sheet-title', text: t('notifications') }), h('div', { class: 'pbook-loading' }, h('span', { class: 'spinner' })));
+  const s = sheet(body, { tall: true, label: t('notifications') });
+  const go = (hash) => { s.close(); setTimeout(() => ctx.go(hash), 200); };
+  (async function load() {
+    try {
+      const d = await api('/api/me/notes');
+      const line = (n) => t('note_' + n.kind, { name: n.actor?.name || '', book: n.book?.title || n.info || '' });
+      fill(body, h('h3', { class: 'sheet-title', text: t('notifications') }),
+        d.notes.length ? null : h('div', { class: 'pstate' }, h('div', { class: 'empty-ic' }, icon('bell', 36)), h('h2', { text: t('notesEmpty') }), h('p', { class: 'muted', text: t('notesEmptyText') })),
+        ...d.notes.filter((n) => ['comment', 'reply', 'follow', 'featured', 'approved', 'removed', 'banned'].includes(n.kind)).map((n) => h('button', {
+          class: 'note' + (n.seen ? '' : ' new'),
+          onClick: () => { if (n.book) go('#/portal/b/' + n.book.id); else if (n.kind === 'follow' && n.actor) go('#/u/' + n.actor.handle); else if (n.kind === 'banned') go('#/me'); },
+        },
+          n.actor ? avatarEl(n.actor, 38) : h('span', { class: 'note-ic' }, icon(n.kind === 'featured' ? 'star' : n.kind === 'approved' ? 'check' : 'shield', 20)),
+          h('span', { class: 'note-text' }, h('strong', { text: line(n) }),
+            (n.kind === 'comment' || n.kind === 'reply' || n.kind === 'banned') && n.info ? h('span', { class: 'note-quote', text: n.info }) : null,
+            h('small', { class: 'muted', text: ago(n.created * 1000) })))));
+      if (d.unread) {
+        api('/api/me/notes/seen', { method: 'POST', body: {} }).catch(() => {});
+        const me = cachedMe();
+        if (me) setMe({ ...me, unread: 0 });
+      }
+    } catch (e) { fill(body, stateEl(e, load)); }
+  })();
+  return s;
+}
+
+const genreSelect = (value) => h('select', { class: 'input', 'aria-label': t('genre') }, h('option', { value: '', text: t('genreNone') }),
+  GENRES.map((g) => h('option', { value: g, text: t('g_' + g), selected: g === value })));
+
+/** Правка названия, автора, описания и жанра своей книги */
+function editBookSheet(b, onSaved) {
+  const title = h('input', { class: 'input', type: 'text', maxlength: 200, value: b.title, 'aria-label': t('bookTitle') });
+  const author = h('input', { class: 'input', type: 'text', maxlength: 120, value: b.author || '', 'aria-label': t('bookAuthor') });
+  const desc = h('textarea', { class: 'input', rows: 4, maxlength: 2000, placeholder: t('descriptionPh'), 'aria-label': t('description') });
+  desc.value = b.description || '';
+  const genre = genreSelect(b.genre);
+  const err = h('p', { class: 'auth-err', role: 'alert' });
+  const btn = h('button', { class: 'btn primary big', onClick: async () => {
+    btn.disabled = true; err.textContent = '';
+    try {
+      await api('/api/books/' + b.id, { method: 'PATCH', body: { title: title.value.trim() || b.title, author: author.value.trim(), description: desc.value, genre: genre.value } });
+      toast(t('saved')); s.close(); onSaved?.();
+    } catch (e) { err.textContent = errorText(e); btn.disabled = false; }
+  } }, t('save'));
+  const s = sheet(h('div', { class: 'publish' },
+    h('h3', { class: 'sheet-title', text: t('editDetails') }),
+    h('label', { class: 'field' }, h('span', { class: 'field-label', text: t('bookTitle') }), title),
+    h('label', { class: 'field' }, h('span', { class: 'field-label', text: t('bookAuthor') }), author),
+    h('label', { class: 'field' }, h('span', { class: 'field-label', text: t('genre') }), genre),
+    h('label', { class: 'field' }, h('span', { class: 'field-label', text: t('description') }), desc),
+    btn, err), { tall: true, label: t('editDetails') });
+}
+
+function reportSheet(id, kind = 'book') {
   let reason = 'copyright';
-  const details = h('textarea', { class: 'input', rows: 3, maxlength: 1000, placeholder: t('reportDetailsPh'), 'aria-label': t('reportDetailsPh') });
+  const details = kind === 'book' ? h('textarea', { class: 'input', rows: 3, maxlength: 1000, placeholder: t('reportDetailsPh'), 'aria-label': t('reportDetailsPh') }) : null;
   const opts = h('div', { class: 'radio-list', role: 'radiogroup' }, ['copyright', 'illegal', 'spam', 'other'].map((k) =>
     h('button', { role: 'radio', 'aria-checked': String(k === reason), onClick: (e) => {
       reason = k;
@@ -242,12 +458,12 @@ function reportSheet(id) {
     } }, h('span', { class: 'radio-dot' }), t('reason_' + k))));
   const btn = h('button', { class: 'btn primary big', onClick: async () => {
     btn.disabled = true;
-    try { await api(`/api/books/${id}/report`, { method: 'POST', body: { reason, details: details.value } }); toast(t('reportSent')); s.close(); }
+    try { await api(kind === 'book' ? `/api/books/${id}/report` : `/api/comments/${id}/report`, { method: 'POST', body: { reason, details: details?.value } }); toast(t('reportSent')); s.close(); }
     catch (e) { toast(errorText(e)); btn.disabled = false; }
   } }, t('send'));
   const s = sheet(h('div', { class: 'report' },
-    h('h3', { class: 'sheet-title', text: t('reportTitle') }),
-    h('p', { class: 'muted small', text: t('reportText', { email: CONFIG.supportEmail }) }),
+    h('h3', { class: 'sheet-title', text: t(kind === 'book' ? 'reportTitle' : 'reportComment') }),
+    kind === 'book' ? h('p', { class: 'muted small', text: t('reportText', { email: CONFIG.supportEmail }) }) : null,
     opts, details, btn), { label: t('reportTitle') });
 }
 
@@ -274,6 +490,7 @@ export function publishSheet(doc, ctx, { onDone } = {}) {
     const title = h('input', { class: 'input', type: 'text', maxlength: 200, value: doc.title, 'aria-label': t('bookTitle') });
     const author = h('input', { class: 'input', type: 'text', maxlength: 120, value: doc.author || '', 'aria-label': t('bookAuthor') });
     const desc = h('textarea', { class: 'input', rows: 4, maxlength: 2000, placeholder: t('descriptionPh'), 'aria-label': t('description') });
+    const genre = genreSelect('');
     const vis = h('div', { class: 'segmented', role: 'radiogroup' }, [['public', t('visPublic')], ['private', t('visPrivate')]].map(([k, label]) =>
       h('button', { role: 'radio', 'aria-checked': String(k === visibility), onClick: (e) => {
         visibility = k;
@@ -284,11 +501,11 @@ export function publishSheet(doc, ctx, { onDone } = {}) {
     const btn = h('button', { class: 'btn primary big', onClick: async () => {
       btn.disabled = true; btn.classList.add('loading'); err.textContent = '';
       try {
-        const meta = { visibility, title: title.value.trim() || doc.title, author: author.value.trim(), description: desc.value };
+        const meta = { visibility, title: title.value.trim() || doc.title, author: author.value.trim(), description: desc.value, genre: genre.value };
         const book = await publishDoc(doc, meta);
         haptic(12);
         s.close();
-        toastAction(t(visibility === 'public' ? 'publishedToast' : 'savedToCloud'), t('open'), () => ctx.go('#/portal/b/' + book.id));
+        toastAction(t(book.status === 'pending' ? 'pendingToast' : visibility === 'public' ? 'publishedToast' : 'savedToCloud'), t('open'), () => ctx.go('#/portal/b/' + book.id), book.status === 'pending' ? 7000 : undefined);
         onDone?.(book);
       } catch (e) { err.textContent = errorText(e); btn.disabled = false; btn.classList.remove('loading'); }
     } }, icon('upload', 20), h('span', { text: t('publish') }));
@@ -298,6 +515,7 @@ export function publishSheet(doc, ctx, { onDone } = {}) {
       vis,
       h('label', { class: 'field' }, h('span', { class: 'field-label', text: t('bookTitle') }), title),
       h('label', { class: 'field' }, h('span', { class: 'field-label', text: t('bookAuthor') }), author),
+      h('label', { class: 'field' }, h('span', { class: 'field-label', text: t('genre') }), genre),
       h('label', { class: 'field' }, h('span', { class: 'field-label', text: t('description') }), desc),
       btn, err), { tall: true, label: t('publishTitle') });
   });
@@ -307,11 +525,11 @@ export function publishSheet(doc, ctx, { onDone } = {}) {
 function profileHeader(user, stats, action) {
   return h('section', { class: 'profile-head' },
     avatarEl(user, 84),
-    h('h2', { text: user.name }),
+    nameEl(user, 'h2'),
     h('p', { class: 'muted', text: '@' + user.handle }),
     user.bio ? h('p', { class: 'profile-bio', text: user.bio }) : null,
     stats ? h('div', { class: 'profile-stats' },
-      [['books', stats.books], ['likesN', stats.likes], ['downloadsN', stats.downloads]].map(([k, n]) => h('span', {}, h('strong', { text: nf(n) }), h('small', { text: t(k) })))) : null,
+      [['books', stats.books], ['followersN', stats.followers || 0], ['likesN', stats.likes], ['downloadsN', stats.downloads]].map(([k, n]) => h('span', {}, h('strong', { text: nf(n) }), h('small', { text: t(k) })))) : null,
     action || null);
 }
 
@@ -335,8 +553,23 @@ export function renderUser(root, ctx, handle) {
     try {
       const d = await api('/api/users/' + encodeURIComponent(handle));
       if (!alive) return;
+      let following = d.following;
+      const followBtn = h('button', { class: 'btn small follow-btn', onClick: () => requireSignIn(t('signInToFollow'), async () => {
+        followBtn.disabled = true;
+        try {
+          const r = await api(`/api/users/${handle}/follow`, { method: 'POST', body: { on: !following } });
+          following = r.following; paintFollow(); haptic(10);
+          const n = main.querySelector('.profile-stats span:nth-child(2) strong');
+          if (n) n.textContent = nf(r.followers);
+        } catch (e) { toast(errorText(e)); }
+        followBtn.disabled = false;
+      }) });
+      const paintFollow = () => { fill(followBtn, icon(following ? 'check' : 'plus', 16), t(following ? 'followingBtn' : 'follow')); followBtn.classList.toggle('primary', !following); followBtn.setAttribute('aria-pressed', String(following)); };
+      paintFollow();
       fill(main, 
-        profileHeader(d.user, d.stats, d.own ? h('button', { class: 'btn small', onClick: () => editProfileSheet(cachedMe() || d.user, () => ctx.go('#/u/' + (cachedMe()?.handle || handle))) }, icon('pen', 16), t('editProfile')) : null),
+        profileHeader(d.user, d.stats, h('div', { class: 'row center-row' },
+          d.own ? h('button', { class: 'btn small', onClick: () => editProfileSheet(cachedMe() || d.user, () => ctx.go('#/u/' + (cachedMe()?.handle || handle))) }, icon('pen', 16), t('editProfile')) : followBtn,
+          d.canModerate && d.user.id && !d.own ? h('button', { class: 'btn small', onClick: () => openAdmin((m) => m.userCard(d.user.id, ctx)) }, icon('shield', 16), t('modPanel')) : null)),
         booksList(d.books, ctx, t('booksTitle')) || h('p', { class: 'muted center', text: t('noBooksYet') }));
       stagger(main.querySelectorAll('.profile-head > *, .pcard'), 12);
     } catch (e) { if (alive) fill(main, stateEl(e, load)); }
@@ -370,13 +603,21 @@ export function renderMe(root, ctx, { animate = false } = {}) {
       return;
     }
     const mine = h('div');
+    const until = me.banned && me.banned < 4102444800 ? new Date(me.banned * 1000).toLocaleDateString(lang) : '';
     fill(main, 
       profileHeader(me, null, h('div', { class: 'row center-row' },
         h('button', { class: 'btn small', onClick: () => editProfileSheet(me, () => paint()) }, icon('pen', 16), t('editProfile')),
         h('button', { class: 'btn small', onClick: () => ctx.go('#/u/' + me.handle) }, icon('eye', 16), t('publicPage')))),
+      me.banned ? h('section', { class: 'banned-card', role: 'alert' }, h('strong', {}, icon('ban', 18), t('bannedTitle')),
+        h('p', { text: until ? t('bannedText', { d: until }) : t('bannedTextForever') }),
+        me.banReason ? h('p', { text: t('banReason', { r: me.banReason }) }) : null,
+        h('p', { class: 'muted small', text: t('bannedContact', { email: CONFIG.supportEmail }) })) : null,
+      me.isAdmin ? h('section', { class: 'group' }, h('button', { class: 'group-row mod-row', onClick: () => ctx.go('#/admin') }, icon('shield'), t('modPanel'), h('span', { class: 'chev', text: '›' }))) : null,
+      h('section', { class: 'group' },
+        h('button', { class: 'group-row', onClick: () => notesSheet(ctx) }, icon('bell'), t('notifications'), me.unread ? h('span', { class: 'count', text: String(me.unread) }) : null, h('span', { class: 'chev', text: '›' })),
+        h('button', { class: 'group-row', onClick: () => followingSheet(ctx) }, icon('users'), t('followingTitle'), h('span', { class: 'chev', text: '›' }))),
       cloudBox,
       mine,
-      me.isAdmin ? h('section', { class: 'group' }, h('button', { class: 'group-row', onClick: () => moderationSheet(ctx) }, icon('shield'), t('moderation'), h('span', { class: 'chev', text: '›' }))) : null,
       h('section', { class: 'group' },
         h('button', { class: 'group-row', onClick: () => addPasskeySheet() }, icon('key'), t('addPasskey'), h('span', { class: 'chev', text: '›' })),
         me.adminAvailable && !me.isAdmin ? h('button', { class: 'group-row', onClick: () => adminClaimSheet(() => paint()) }, icon('shield'), t('adminKey'), h('span', { class: 'chev', text: '›' })) : null,
@@ -425,27 +666,17 @@ export function renderMe(root, ctx, { animate = false } = {}) {
   return { cleanup: () => { alive = false; offAuth(); offCloud(); } };
 }
 
-async function moderationSheet(ctx) {
-  const body = h('div', { class: 'menu' }, h('h3', { class: 'sheet-title', text: t('moderation') }), h('div', { class: 'pbook-loading' }, h('span', { class: 'spinner' })));
-  const s = sheet(body, { tall: true, label: t('moderation') });
-  async function load() {
+/** На кого я подписан */
+function followingSheet(ctx) {
+  const body = h('div', { class: 'menu' }, h('h3', { class: 'sheet-title', text: t('followingTitle') }), h('div', { class: 'pbook-loading' }, h('span', { class: 'spinner' })));
+  const s = sheet(body, { tall: true, label: t('followingTitle') });
+  (async function load() {
     try {
-      const d = await api('/api/admin/queue');
-      fill(body, h('h3', { class: 'sheet-title', text: t('moderation') }),
-        d.books.length ? null : h('p', { class: 'muted', text: t('modEmpty') }),
-        ...d.books.map((b) => h('div', { class: 'mod-item' },
-          h('button', { class: 'mod-open', onClick: () => bookSheet(b.id, ctx, { onChange: load }) },
-            h('strong', { text: b.title }), h('small', { class: 'muted', text: `@${b.owner.handle} · ${t('reportsN', { n: b.reports })} · ${b.reasons.map((r) => t('reason_' + r)).join(', ')}` }),
-            b.status === 'hidden' ? h('span', { class: 'chip warn', text: t('hiddenByReports') }) : null),
-          h('div', { class: 'row' },
-            h('button', { class: 'btn small', onClick: () => act(b.id, 'restore') }, icon('undo', 16), t('modRestore')),
-            h('button', { class: 'btn small danger', onClick: () => act(b.id, 'remove') }, icon('trash', 16), t('modRemove'))))));
+      const d = await api('/api/me/following');
+      fill(body, h('h3', { class: 'sheet-title', text: t('followingTitle') }),
+        d.users.length ? null : h('div', { class: 'pstate' }, h('div', { class: 'empty-ic' }, icon('users', 36)), h('h2', { text: t('followingEmpty') }), h('p', { class: 'muted', text: t('feedEmptyText') })),
+        ...d.users.map((u) => h('button', { class: 'owner-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/u/' + u.handle), 200); } },
+          avatarEl(u, 38), h('span', {}, nameEl(u), h('small', { class: 'muted', text: `@${u.handle} · ${nf(u.followers)} ${t('followersN')}` })), h('span', { class: 'chev', text: '›' }))));
     } catch (e) { fill(body, stateEl(e, load)); }
-  }
-  async function act(id, action) {
-    try { await api('/api/admin/books/' + id, { method: 'POST', body: { action } }); toast(t(action === 'restore' ? 'modRestored' : 'modRemoved')); load(); }
-    catch (e) { toast(errorText(e)); }
-  }
-  load();
-  return s;
+  })();
 }

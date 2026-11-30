@@ -72,13 +72,13 @@ export async function publishDoc(doc, meta) {
   return uploadDoc(doc, meta);
 }
 
-async function upload(doc, { visibility = 'private', title = doc.title, author = doc.author || '', description = '' } = {}) {
+async function upload(doc, { visibility = 'private', title = doc.title, author = doc.author || '', description = '', genre = '' } = {}) {
   if (!compressionSupported()) throw new ApiError(0, 'unsupported');
   const content = await getContent(doc.id);
   if (!content?.chapters) throw new ApiError(0, 'not_found');
   const gz = await gzipText(JSON.stringify({ v: 1, title, author, chapters: content.chapters }));
   const sample = content.chapters.slice(0, 2).flatMap((c) => c.paras.slice(0, 10)).join(' ').slice(0, 2000);
-  const meta = { title, author, description, lang: langOf(sample), words: doc.wordCount || 0, visibility };
+  const meta = { title, author, description, genre, lang: langOf(sample), words: doc.wordCount || 0, visibility };
   const res = await api('/api/books', { method: 'POST', body: gz, headers: { 'X-Fixa-Meta': b64uJson(meta), 'Content-Type': 'application/octet-stream' } });
   doc.cloudId = res.book.id;
   doc.cloudOwn = true;
@@ -159,7 +159,7 @@ export async function syncNow({ upload = settings.cloudSync } = {}) {
         const fresh = await getDoc(d.id);
         if (!fresh || fresh.cloudId || fresh.deletedAt || inFlight.has(d.id)) { cloudState.done++; continue; }
         try { await uploadDoc(fresh); }
-        catch (e) { if (e.code === 'quota' || e.code === 'server_full' || e.code === 'rate_limited' || e.code === 'offline' || e.code === 'unsupported') { cloudState.error = e.code; break; } }
+        catch (e) { if (e.code === 'quota' || e.code === 'server_full' || e.code === 'rate_limited' || e.code === 'banned' || e.code === 'blocked' || e.code === 'readonly' || e.code === 'offline' || e.code === 'unsupported') { cloudState.error = e.code; break; } }
         cloudState.done++;
         emit();
       }

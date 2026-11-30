@@ -148,7 +148,7 @@ await step('Каталог портала: карточки и поиск', asyn
   await page.waitForSelector('.pstate');
   await page.fill('.portal .search input', '');
   await page.waitForSelector('.portal .pcard:not(.skeleton)');
-  await page.locator('.portal .segmented button', { hasText: 'Популярные' }).click();
+  await page.locator('.portal .segmented button', { hasText: 'Лучшие' }).click();
   await page.waitForSelector('.portal .pcard:not(.skeleton)');
   await page.waitForTimeout(400);
   await A.shot('p06-portal');
@@ -339,10 +339,13 @@ await step('Модерация: жалобы скрывают книгу, адм
   await page.fill('dialog input[type=password]', 'test-admin-token');
   await page.locator('dialog .btn.primary', { hasText: 'Подтвердить' }).click();
   await toastText(page, 'Модерация включена');
-  await page.locator('.group-row', { hasText: 'Модерация' }).click();
-  await page.waitForSelector('dialog .mod-item');
+  await page.locator('.group-row', { hasText: 'Панель модератора' }).click();
+  await page.waitForSelector('.adm-stats .adm-stat');
+  assert(page.url().endsWith('#/admin'), 'адрес панели');
+  await page.locator('.adm-tabs button', { hasText: 'Очередь' }).click();
+  await page.waitForSelector('.admin .mod-item');
   await A.shot('p12-moderation');
-  assert((await page.textContent('dialog .mod-item')).includes('Нарушены авторские права'), 'причина жалобы');
+  assert((await page.textContent('.admin .mod-item')).includes('Авторские права'), 'причина жалобы');
 });
 
 await step('Нет ошибок в консоли и нарушений CSP', async () => {

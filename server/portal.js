@@ -2,153 +2,13 @@
 // лайки, жалобы и модерация. Хранилище — Cloudflare D1 (книги лежат сжатыми кусками в таблице blobs).
 import { ensureSchema } from './schema.js';
 import { b64u, sha256, verifyRegistration, verifyAssertion, AuthError } from './webauthn.js';
+import {
+  DAY, SESSION_DAYS, MAX_BOOK, CHUNK, REPORTS_TO_HIDE, MAX_TRANSFER, TRANSFER_HOURS, CODE_ABC, REASONS, RESERVED, AVATARS, HttpError, now, rid, hex, hashHex, quota, storageCap, MAX_IP_UPLOAD, MAX_LIST_OFFSET, clampInt, randomOf, bytesOf, concatBytes, out, CTRL, text, cleanHandle, getCookie, sessionCookie, readBody, limit, checkCapacity, gzipStart, isGzip, requireUser, requireAdmin, background, pubUser, meUser, BOOK_COLS, bookOut, bookRow, canRead, deleteBookStmts, isUnique, FOREVER, isStaff, requireMod, requireActive, deleteUserStmts, getSite, publicSite, isBlocked, logEvent, bump, visit, flushMeters, uaLabel, countryOf, dayOf, cleanup, GENRES, likePattern,
+} from './core.js';
+export { HttpError, AVATARS };
+import { socialRoutes, unreadNotes } from './social.js';
+import { adminRoutes } from './admin.js';
 
-const DAY = 86400;
-const SESSION_DAYS = 400;
-const MAX_BOOK = 15 * 1024 * 1024; // сжатый текст одной книги
-const CHUNK = 1000 * 1000;         // строка D1 — не больше 2 МБ
-const REPORTS_TO_HIDE = 3;         // столько разных жалоб — и книга скрывается до решения модератора
-const MAX_TRANSFER = 50 * 1024 * 1024; // резервная копия при переезде на новый адрес
-const TRANSFER_HOURS = 24;
-const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // без похожих 0/O и 1/I
-const REASONS = ['copyright', 'illegal', 'spam', 'other'];
-const RESERVED = new Set(['admin', 'administrator', 'api', 'fixa', 'support', 'help', 'me', 'portal', 'root', 'system', 'moderator', 'mod', 'official', 'settings', 'null', 'undefined']);
-export const AVATARS = ['📚', '📖', '🦉', '🦊', '🐱', '🐶', '🐼', '🦄', '🐧', '🐢', '🦋', '🐝', '🌙', '☀️', '🌿', '🌸', '🍀', '🌊', '🔥', '⚡', '🚀', '🎧', '☕', '🍵', '🎨', '🧠', '💡', '🎯', '🏔️', '👾'];
-
-export class HttpError extends Error {
-  constructor(status, code) { super(code); this.status = status; this.code = code; }
-}
-
-const now = () => Math.floor(Date.now() / 1000);
-const rid = (n) => b64u.enc(crypto.getRandomValues(new Uint8Array(n)));
-const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
-const hashHex = async (s) => hex(await sha256(s));
-const quota = (env) => Math.max(1, Number(env.QUOTA_MB) || 50) * 1024 * 1024;
-// Общий потолок для книг и переносов: бесплатная база D1 — 500 МБ, оставляем запас под профили и служебные таблицы
-const storageCap = (env) => Math.max(20, Number(env.STORAGE_CAP_MB) || 400) * 1024 * 1024;
-const MAX_IP_UPLOAD = 200 * 1024 * 1024; // в сутки с одного адреса — книги и переносы вместе
-const MAX_LIST_OFFSET = 600;
-const clampInt = (v, min, max) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min; };
-const randomOf = (arr) => arr[crypto.getRandomValues(new Uint8Array(1))[0] % arr.length];
-
-function bytesOf(v) {
-  if (v instanceof Uint8Array) return v;
-  if (v instanceof ArrayBuffer) return new Uint8Array(v);
-  if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-  if (Array.isArray(v)) return Uint8Array.from(v);
-  throw new Error('blob type');
-}
-function concatBytes(parts) {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
-  return out;
-}
-
-function out(c, data, status = 200) {
-  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
-  if (c.setCookie) headers['Set-Cookie'] = c.setCookie;
-  return new Response(JSON.stringify(data), { status, headers });
-}
-
-const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f‎‏‪-‮⁦-⁩]/g;
-function text(v, { min = 0, max, multiline = false }) {
-  if (v === undefined || v === null) v = '';
-  if (typeof v !== 'string') throw new HttpError(400, 'bad_input');
-  v = v.normalize('NFC').replace(CTRL, '');
-  v = multiline ? v.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n') : v.replace(/\s+/g, ' ');
-  v = v.trim();
-  if (v.length < min || v.length > max) throw new HttpError(400, 'bad_input');
-  return v;
-}
-function cleanHandle(v) {
-  const handle = String(v ?? '').trim().toLowerCase().replace(/^@/, '');
-  if (!/^[a-z0-9_]{3,20}$/.test(handle) || RESERVED.has(handle)) throw new HttpError(400, 'bad_handle');
-  return handle;
-}
-
-function getCookie(request, name) {
-  for (const part of (request.headers.get('Cookie') || '').split(';')) {
-    const i = part.indexOf('=');
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
-  }
-  return null;
-}
-const sessionCookie = (token, maxAge) => `fx_s=${token}; Path=/api; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
-
-async function readBody(c, max = 16 * 1024) {
-  if (Number(c.request.headers.get('Content-Length') || 0) > max) throw new HttpError(413, 'too_large');
-  const buf = await c.request.arrayBuffer();
-  if (buf.byteLength > max) throw new HttpError(413, 'too_large');
-  if (!buf.byteLength) return {};
-  try {
-    const v = JSON.parse(new TextDecoder().decode(buf));
-    if (!v || typeof v !== 'object' || Array.isArray(v)) throw 0;
-    return v;
-  } catch { throw new HttpError(400, 'bad_json'); }
-}
-
-/** Ограничение частоты: счётчик в D1 (amount — «вес» запроса: байты, строки). quiet — вернуть false вместо ошибки */
-async function limit(c, key, max, windowSec, quiet = false, amount = 1) {
-  const t = now();
-  const row = await c.db.prepare('INSERT INTO rl (key, count, reset) VALUES (?1, ?4, ?2) ON CONFLICT(key) DO UPDATE SET count = CASE WHEN rl.reset <= ?3 THEN ?4 ELSE rl.count + ?4 END, reset = CASE WHEN rl.reset <= ?3 THEN ?2 ELSE rl.reset END RETURNING count')
-    .bind(key, t + windowSec, t, amount).first();
-  if (row && row.count > max) {
-    if (quiet) return false;
-    throw new HttpError(429, 'rate_limited');
-  }
-  return true;
-}
-
-/** Хватит ли места в базе: книги + переносы не должны упереться в лимит D1 */
-async function checkCapacity(c, add) {
-  const row = await c.db.prepare('SELECT (SELECT COALESCE(SUM(size), 0) FROM books) + (SELECT COALESCE(SUM(size), 0) FROM transfers) AS used').first();
-  if ((row?.used || 0) + add > storageCap(c.env)) throw new HttpError(507, 'server_full');
-}
-
-/** Начало распакованного gzip: сервер хранит только наши форматы, а не произвольные файлы */
-async function gzipStart(data, n = 48) {
-  const ds = new DecompressionStream('gzip');
-  const w = ds.writable.getWriter();
-  w.write(data.subarray(0, Math.min(data.length, 512))).catch(() => {}); // мало байт — без риска «бомбы»
-  w.close().catch(() => {});
-  const r = ds.readable.getReader();
-  const td = new TextDecoder();
-  let s = '';
-  try {
-    while (s.length < n) {
-      const { value, done } = await r.read();
-      if (done) break;
-      s += td.decode(value, { stream: true });
-    }
-  } catch {}
-  r.cancel().catch(() => {});
-  return s;
-}
-const isGzip = (d) => d.length >= 20 && d[0] === 0x1f && d[1] === 0x8b;
-
-const requireUser = (c) => { if (!c.user) throw new HttpError(401, 'auth_required'); };
-const requireAdmin = (c) => { requireUser(c); if (!c.user.is_admin) throw new HttpError(403, 'forbidden'); };
-const background = async (c, p) => { if (c.ctx?.waitUntil) c.ctx.waitUntil(p.catch(() => {})); else await p.catch(() => {}); };
-
-const pubUser = (u) => ({ handle: u.handle, name: u.name, bio: u.bio, avatar: u.avatar, color: u.color, created: u.created });
-const meUser = (u, env) => ({ ...pubUser(u), id: u.id, isAdmin: !!u.is_admin, storage: u.storage, quota: quota(env), adminAvailable: !!env.ADMIN_TOKEN });
-
-const BOOK_COLS = 'b.id, b.title, b.author, b.description, b.lang, b.words, b.size, b.visibility, b.status, b.downloads, b.likes, b.reports, b.created, b.updated, b.owner, u.handle AS o_handle, u.name AS o_name, u.avatar AS o_avatar, u.color AS o_color';
-const bookOut = (b) => ({
-  id: b.id, title: b.title, author: b.author, description: b.description, lang: b.lang, words: b.words, size: b.size,
-  visibility: b.visibility, status: b.status, downloads: b.downloads, likes: b.likes, created: b.created, updated: b.updated,
-  owner: { handle: b.o_handle, name: b.o_name, avatar: b.o_avatar, color: b.o_color },
-});
-const bookRow = (c, id) => c.db.prepare(`SELECT ${BOOK_COLS} FROM books b JOIN users u ON u.id = b.owner WHERE b.id = ?1`).bind(id).first();
-function canRead(c, b) {
-  if (!b || b.status === 'removed') return false;
-  if (c.user && (c.user.id === b.owner || c.user.is_admin)) return true;
-  return b.visibility === 'public' && b.status === 'ok';
-}
-const deleteBookStmts = (db, id) => ['blobs', 'likes', 'reports', 'library', 'progress'].map((tbl) => db.prepare(`DELETE FROM ${tbl} WHERE book_id = ?1`).bind(id))
-  .concat(db.prepare('DELETE FROM books WHERE id = ?1').bind(id));
-const isUnique = (e) => /UNIQUE|constraint/i.test(String(e?.message || e));
 
 // ---------------- Вход по passkey ----------------
 async function authOptions(c) {
@@ -166,7 +26,10 @@ async function authOptions(c) {
     ({ id: userId, name, handle } = c.user);
     exclude = (await c.db.prepare('SELECT id FROM credentials WHERE user_id = ?1').bind(userId).all()).results.map((r) => ({ type: 'public-key', id: r.id }));
   } else {
+    if (!c.site.signups || c.site.readonly) throw new HttpError(403, 'signups_closed');
     await limit(c, 'reg:' + c.ip, 10, 3600);
+    // Общий потолок регистраций в час (настройка модератора) — против волн ботов
+    if (c.site.signupCap > 0 && !(await limit(c, 'regall', c.site.signupCap, 3600, true))) throw new HttpError(403, 'signups_closed');
     name = text(b.name, { min: 1, max: 40 });
     handle = cleanHandle(b.handle);
     if (await c.db.prepare('SELECT 1 FROM users WHERE handle = ?1').bind(handle).first()) throw new HttpError(409, 'handle_taken');
@@ -216,7 +79,7 @@ async function authVerify(c) {
     if (ch.kind === 'add') {
       if (!c.user || c.user.id !== data.userId) throw new HttpError(401, 'auth_required');
       await credStmt.run();
-      return out(c, { user: meUser(c.user, c.env), added: true });
+      return out(c, { user: meUser(c.user, c), added: true });
     }
     try {
       await c.db.batch([
@@ -229,12 +92,21 @@ async function authVerify(c) {
       throw e;
     }
     user = await c.db.prepare('SELECT * FROM users WHERE id = ?1').bind(data.userId).first();
+    bump(c.db, 'reg');
   }
-  const token = rid(32);
-  await c.db.prepare('INSERT INTO sessions (id, user_id, created, expires) VALUES (?1, ?2, ?3, ?4)')
-    .bind(await hashHex(token), user.id, now(), now() + SESSION_DAYS * DAY).run();
-  c.setCookie = sessionCookie(token, SESSION_DAYS * DAY);
-  return out(c, { user: meUser(user, c.env) });
+  const ses = await newSession(c, user.id);
+  await c.db.batch([ses.stmt, c.db.prepare('UPDATE users SET last_seen = ?1 WHERE id = ?2').bind(now(), user.id)]);
+  c.setCookie = sessionCookie(ses.token, SESSION_DAYS * DAY);
+  await logEvent(c, ch.kind === 'login' ? 'login' : 'signup', { actor: user.id, info: '@' + user.handle });
+  return out(c, { user: meUser(user, c) });
+}
+
+/** Новая сессия: в базе — только хэш токена, грубая метка устройства, страна и хэш адреса */
+async function newSession(c, userId) {
+  const token = rid(32), t = now();
+  const stmt = c.db.prepare('INSERT INTO sessions (id, user_id, created, expires, last_seen, ua, country, ip) VALUES (?1, ?2, ?3, ?4, ?3, ?5, ?6, ?7)')
+    .bind(await hashHex(token), userId, t, t + SESSION_DAYS * DAY, uaLabel(c.request), countryOf(c.request), c.ip);
+  return { token, stmt };
 }
 
 async function logout(c) {
@@ -247,11 +119,11 @@ async function logout(c) {
 async function getMe(c) {
   requireUser(c);
   const keys = await c.db.prepare('SELECT COUNT(*) AS n FROM credentials WHERE user_id = ?1').bind(c.user.id).first();
-  return out(c, { user: { ...meUser(c.user, c.env), passkeys: keys?.n || 0 } });
+  return out(c, { user: { ...meUser(c.user, c), passkeys: keys?.n || 0 } });
 }
 
 async function updateMe(c) {
-  requireUser(c);
+  requireActive(c);
   const b = await readBody(c);
   const u = { ...c.user };
   if ('name' in b) u.name = text(b.name, { min: 1, max: 40 });
@@ -266,21 +138,14 @@ async function updateMe(c) {
     await c.db.prepare('UPDATE users SET name = ?1, bio = ?2, avatar = ?3, color = ?4, handle = ?5 WHERE id = ?6')
       .bind(u.name, u.bio, u.avatar, u.color, u.handle, u.id).run();
   } catch (e) { if (isUnique(e)) throw new HttpError(409, 'handle_taken'); throw e; }
-  return out(c, { user: meUser(u, c.env) });
+  return out(c, { user: meUser(u, c) });
 }
 
 /** Удаление профиля вместе с книгами, лайками, облаком и ключами */
 async function deleteMe(c) {
   requireUser(c);
-  const id = c.user.id;
-  const mine = 'SELECT id FROM books WHERE owner = ?1';
-  await c.db.batch([
-    c.db.prepare(`UPDATE books SET likes = MAX(0, likes - 1) WHERE id IN (SELECT book_id FROM likes WHERE user_id = ?1) AND owner != ?1`).bind(id),
-    ...['blobs', 'likes', 'reports', 'library', 'progress'].map((tbl) => c.db.prepare(`DELETE FROM ${tbl} WHERE book_id IN (${mine})`).bind(id)),
-    c.db.prepare('DELETE FROM books WHERE owner = ?1').bind(id),
-    ...['likes', 'library', 'progress', 'credentials', 'sessions', 'user_stats'].map((tbl) => c.db.prepare(`DELETE FROM ${tbl} WHERE user_id = ?1`).bind(id)),
-    c.db.prepare('DELETE FROM users WHERE id = ?1').bind(id),
-  ]);
+  await c.db.batch(deleteUserStmts(c.db, c.user.id));
+  await logEvent(c, 'account_delete', { actor: '', info: '@' + c.user.handle });
   c.setCookie = sessionCookie('', 0);
   return out(c, { ok: true });
 }
@@ -288,9 +153,14 @@ async function deleteMe(c) {
 async function getUser(c, handle) {
   const u = await c.db.prepare('SELECT * FROM users WHERE handle = ?1').bind(handle.toLowerCase()).first();
   if (!u) throw new HttpError(404, 'not_found');
-  const rows = (await c.db.prepare(`SELECT ${BOOK_COLS} FROM books b JOIN users u ON u.id = b.owner WHERE b.owner = ?1 AND b.visibility = 'public' AND b.status = 'ok' ORDER BY b.created DESC LIMIT 300`).bind(u.id).all()).results;
+  const own = c.user?.id === u.id;
+  // Книги заблокированного профиля видит только он сам и модераторы
+  const hidden = u.banned > now() && !own && !isStaff(c.user);
+  const rows = hidden ? [] : (await c.db.prepare(`SELECT ${BOOK_COLS} FROM books b JOIN users u ON u.id = b.owner WHERE b.owner = ?1 AND b.visibility = 'public' AND b.status = 'ok' ORDER BY b.created DESC LIMIT 300`).bind(u.id).all()).results;
   const stats = rows.reduce((s, r) => ({ books: s.books + 1, likes: s.likes + r.likes, downloads: s.downloads + r.downloads }), { books: 0, likes: 0, downloads: 0 });
-  return out(c, { user: pubUser(u), books: rows.map(bookOut), stats, own: c.user?.id === u.id });
+  stats.followers = u.followers || 0;
+  const following = c.user && !own ? !!(await c.db.prepare('SELECT 1 FROM follows WHERE user_id = ?1 AND target = ?2').bind(c.user.id, u.id).first()) : false;
+  return out(c, { user: { ...pubUser(u), id: isStaff(c.user) ? u.id : undefined }, books: rows.map(bookOut), stats, own, following, canModerate: isStaff(c.user) || undefined });
 }
 
 // ---------------- Книги ----------------
@@ -311,25 +181,64 @@ async function listBooks(c) {
   return res;
 }
 
+const LIST_FROM = 'FROM books b JOIN users u ON u.id = b.owner';
 async function listBooksFresh(c) {
   const q = c.url.searchParams;
-  const sort = q.get('sort') === 'top' ? 'top' : 'new';
+  const sort = ['top', 'trend', 'feed'].includes(q.get('sort')) ? q.get('sort') : 'new';
   const offset = clampInt(q.get('offset') || 0, 0, MAX_LIST_OFFSET);
   const term = text(q.get('q') || '', { max: 80 }).toLowerCase();
-  const args = [];
-  let where = "b.visibility = 'public' AND b.status = 'ok'";
-  if (term) {
-    args.push('%' + term.replace(/[\\%_]/g, (m) => '\\' + m) + '%');
-    where += ` AND b.search LIKE ?${args.length} ESCAPE '\\'`;
+  const genre = GENRES.includes(q.get('genre')) ? q.get('genre') : '';
+  const lang = /^[a-z]{2,3}$/.test(q.get('lang') || '') ? q.get('lang') : '';
+  const t = now();
+  const args = [t];
+  let where = "b.visibility = 'public' AND b.status = 'ok' AND u.banned < ?1";
+  const add = (sql, v) => { args.push(v); where += sql.replaceAll('?', '?' + args.length); };
+  if (term) add(" AND b.search LIKE ? ESCAPE '\\'", likePattern(term));
+  if (genre) add(' AND b.genre = ?', genre);
+  if (lang) add(" AND (b.lang = ? OR b.lang LIKE ? || '-%')", lang);
+  let from = LIST_FROM, order = 'b.created DESC';
+  if (sort === 'top') order = 'b.likes DESC, b.downloads DESC, b.created DESC';
+  else if (sort === 'feed') {
+    requireUser(c); // подписки — книги авторов, на которых подписан
+    add(' AND b.owner IN (SELECT target FROM follows WHERE user_id = ?)', c.user.id);
+  } else if (sort === 'trend') {
+    // «В тренде»: лайки (×3), комментарии (×2) и добавления в библиотеку (×1) за последние 7 дней
+    args.push(t - 7 * DAY);
+    const n = args.length;
+    from = `FROM (SELECT book_id, SUM(w) AS hot FROM (SELECT book_id, 3 AS w FROM likes WHERE created > ?${n} UNION ALL SELECT book_id, 2 FROM comments WHERE created > ?${n} AND status = 'ok' UNION ALL SELECT book_id, 1 FROM library WHERE added > ?${n}) GROUP BY book_id ORDER BY hot DESC LIMIT 400) hh JOIN books b ON b.id = hh.book_id JOIN users u ON u.id = b.owner`;
+    order = 'hh.hot DESC, b.likes DESC, b.created DESC';
   }
-  const order = sort === 'top' ? 'b.likes DESC, b.downloads DESC, b.created DESC' : 'b.created DESC';
   args.push(31, offset);
-  const rows = (await c.db.prepare(`SELECT ${BOOK_COLS} FROM books b JOIN users u ON u.id = b.owner WHERE ${where} ORDER BY ${order} LIMIT ?${args.length - 1} OFFSET ?${args.length}`).bind(...args).all()).results;
-  return out(c, { books: rows.slice(0, 30).map(bookOut), next: rows.length > 30 && offset + 30 <= MAX_LIST_OFFSET ? offset + 30 : null });
+  const rows = (await c.db.prepare(`SELECT ${BOOK_COLS} ${from} WHERE ${where} ORDER BY ${order} LIMIT ?${args.length - 1} OFFSET ?${args.length}`).bind(...args).all()).results;
+  const res = { books: rows.slice(0, 30).map(bookOut), next: rows.length > 30 && offset + 30 <= MAX_LIST_OFFSET ? offset + 30 : null };
+  if (!offset) {
+    res.site = publicSite(c.site);
+    // Первая страница без поиска — с подборкой «Выбор Fixa»
+    if (!term && !genre && sort !== 'feed') {
+      res.featured = (await c.db.prepare(`SELECT ${BOOK_COLS} ${LIST_FROM} WHERE b.featured > 0 AND b.visibility = 'public' AND b.status = 'ok' AND u.banned < ?1 ${lang ? "AND (b.lang = ?2 OR b.lang LIKE ?2 || '-%')" : ''} ORDER BY b.featured DESC LIMIT 12`).bind(...(lang ? [t, lang] : [t])).all()).results.map(bookOut);
+    }
+  }
+  return out(c, res);
+}
+
+/** Случайная книга из каталога */
+async function randomBook(c) {
+  await limit(c, 'rnd:' + c.ip, 120, 3600);
+  const lang = /^[a-z]{2,3}$/.test(c.url.searchParams.get('lang') || '') ? c.url.searchParams.get('lang') : '';
+  const row = await c.db.prepare(`SELECT b.id ${LIST_FROM} WHERE b.visibility = 'public' AND b.status = 'ok' AND u.banned < ?1 ${lang ? "AND (b.lang = ?2 OR b.lang LIKE ?2 || '-%')" : ''} ORDER BY RANDOM() LIMIT 1`).bind(...(lang ? [now(), lang] : [now()])).first();
+  if (!row) throw new HttpError(404, 'not_found');
+  return out(c, { id: row.id });
+}
+
+/** Публикация в общий каталог: закрыта, открыта или с проверкой модератором */
+function publicStatus(c) {
+  if (isStaff(c.user)) return 'ok';
+  if (c.site.publishing === 'closed') throw new HttpError(403, 'publishing_closed');
+  return c.site.publishing === 'review' ? 'pending' : 'ok';
 }
 
 async function uploadBook(c) {
-  requireUser(c);
+  requireActive(c);
   await limit(c, 'up:' + c.user.id, 60, DAY);
   let meta;
   try { meta = JSON.parse(new TextDecoder().decode(b64u.dec(c.request.headers.get('X-Fixa-Meta') || ''))); } catch { throw new HttpError(400, 'bad_meta'); }
@@ -340,24 +249,27 @@ async function uploadBook(c) {
   const lang = /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/i.test(meta.lang || '') ? meta.lang.toLowerCase() : '';
   const words = clampInt(meta.words, 0, 5e7);
   const visibility = meta.visibility === 'public' ? 'public' : 'private';
+  const genre = GENRES.includes(meta.genre) ? meta.genre : '';
+  const status = visibility === 'public' ? publicStatus(c) : 'ok';
   if (Number(c.request.headers.get('Content-Length') || 0) > MAX_BOOK) throw new HttpError(413, 'too_large');
   const data = new Uint8Array(await c.request.arrayBuffer());
   if (data.length > MAX_BOOK) throw new HttpError(413, 'too_large');
   // Только сжатый gzip текст книги в нашем формате — сервер не принимает произвольные файлы
   if (!isGzip(data) || !/^\{"v":\d+,"title":"/.test(await gzipStart(data))) throw new HttpError(400, 'bad_content');
-  if (c.user.storage + data.length > quota(c.env)) throw new HttpError(413, 'quota');
+  if (c.user.storage + data.length > quota(c.env, c.site, c.user)) throw new HttpError(413, 'quota');
   await limit(c, 'upb:' + c.ip, MAX_IP_UPLOAD, DAY, false, data.length);
   await checkCapacity(c, data.length);
   const id = rid(9), t = now();
   const chunks = Math.ceil(data.length / CHUNK);
-  const stmts = [c.db.prepare('INSERT INTO books (id, owner, title, author, description, lang, words, size, chunks, visibility, search, created, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)')
-    .bind(id, c.user.id, title, author, description, lang, words, data.length, chunks, visibility, `${title} ${author}`.toLowerCase(), t)];
+  const stmts = [c.db.prepare('INSERT INTO books (id, owner, title, author, description, lang, words, size, chunks, visibility, search, created, updated, genre, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14)')
+    .bind(id, c.user.id, title, author, description, lang, words, data.length, chunks, visibility, `${title} ${author}`.toLowerCase(), t, genre, status)];
   for (let i = 0; i < chunks; i++) {
     stmts.push(c.db.prepare('INSERT INTO blobs (book_id, idx, data) VALUES (?1, ?2, ?3)').bind(id, i, data.slice(i * CHUNK, (i + 1) * CHUNK).buffer));
   }
   stmts.push(c.db.prepare('INSERT OR IGNORE INTO library (user_id, book_id, added) VALUES (?1, ?2, ?3)').bind(c.user.id, id, t));
   stmts.push(c.db.prepare('UPDATE users SET storage = storage + ?1 WHERE id = ?2').bind(data.length, c.user.id));
   await c.db.batch(stmts);
+  if (visibility === 'public') { bump(c.db, 'pub'); await logEvent(c, 'publish', { target: id, info: title.slice(0, 80) }); }
   return out(c, { book: bookOut(await bookRow(c, id)) }, 201);
 }
 
@@ -372,18 +284,24 @@ async function getBook(c, id) {
   const own = c.user?.id === b.owner;
   const book = bookOut(b);
   if (own || c.user?.is_admin) book.reports = b.reports;
-  return out(c, { book, liked, saved, own, canModerate: !!c.user?.is_admin });
+  if (isStaff(c.user)) book.ownerId = b.owner;
+  // Ещё книги того же автора публикации
+  const more = b.visibility === 'public' ? (await c.db.prepare(`SELECT ${BOOK_COLS} ${LIST_FROM} WHERE b.owner = ?1 AND b.id != ?2 AND b.visibility = 'public' AND b.status = 'ok' ORDER BY b.likes DESC, b.created DESC LIMIT 6`).bind(b.owner, id).all()).results.map(bookOut) : [];
+  return out(c, { book, liked, saved, own, more, canModerate: isStaff(c.user), commentsOpen: publicSite(c.site).comments });
 }
 
 async function bookContent(c, id) {
-  const b = await c.db.prepare('SELECT id, owner, visibility, status, chunks FROM books WHERE id = ?1').bind(id).first();
+  const b = await c.db.prepare('SELECT id, owner, visibility, status, chunks, (SELECT banned FROM users WHERE id = books.owner) AS o_banned FROM books WHERE id = ?1').bind(id).first();
   if (!canRead(c, b)) throw new HttpError(404, 'not_found');
+  // Текст личной книги отдаётся только владельцу: модераторам видны лишь название и размер
+  if (b.visibility === 'private' && c.user?.id !== b.owner) throw new HttpError(404, 'not_found');
   const rows = (await c.db.prepare('SELECT data FROM blobs WHERE book_id = ?1 ORDER BY idx').bind(id).all()).results;
   if (rows.length !== b.chunks) throw new HttpError(500, 'broken_book');
   const data = concatBytes(rows.map((r) => bytesOf(r.data)));
   // Скачивания считаем не чаще раза в 6 часов с одного адреса
   if (b.visibility === 'public' && c.user?.id !== b.owner && await limit(c, `dl:${c.ip}:${id}`, 1, 6 * 3600, true)) {
     await background(c, c.db.prepare('UPDATE books SET downloads = downloads + 1 WHERE id = ?1').bind(id).run());
+    bump(c.db, 'dl');
   }
   const headers = { 'Content-Type': 'application/gzip', 'Content-Disposition': 'attachment; filename="book.json.gz"', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
   if (c.setCookie) headers['Set-Cookie'] = c.setCookie;
@@ -391,7 +309,7 @@ async function bookContent(c, id) {
 }
 
 async function patchBook(c, id) {
-  requireUser(c);
+  requireActive(c);
   const b = await bookRow(c, id);
   if (!b || b.status === 'removed' || (b.owner !== c.user.id && !c.user.is_admin)) throw new HttpError(404, 'not_found');
   const body = await readBody(c, 8192);
@@ -399,21 +317,28 @@ async function patchBook(c, id) {
   const author = 'author' in body ? text(body.author, { max: 120 }) : b.author;
   const description = 'description' in body ? text(body.description, { max: 2000, multiline: true }) : b.description;
   const visibility = 'visibility' in body ? (body.visibility === 'public' ? 'public' : 'private') : b.visibility;
-  await c.db.prepare('UPDATE books SET title = ?1, author = ?2, description = ?3, visibility = ?4, search = ?5, updated = ?6 WHERE id = ?7')
-    .bind(title, author, description, visibility, `${title} ${author}`.toLowerCase(), now(), id).run();
+  const genre = 'genre' in body ? (GENRES.includes(body.genre) ? body.genre : '') : b.genre;
+  // Личная книга становится общей — по тем же правилам, что и новая публикация
+  const status = visibility === 'public' && b.visibility !== 'public' && b.status === 'ok' ? publicStatus(c) : b.status;
+  await c.db.prepare('UPDATE books SET title = ?1, author = ?2, description = ?3, visibility = ?4, search = ?5, updated = ?6, genre = ?8, status = ?9 WHERE id = ?7')
+    .bind(title, author, description, visibility, `${title} ${author}`.toLowerCase(), now(), id, genre, status).run();
+  if (visibility === 'public' && b.visibility !== 'public') { bump(c.db, 'pub'); await logEvent(c, 'publish', { target: id, info: title.slice(0, 80) }); }
   return out(c, { book: bookOut(await bookRow(c, id)) });
 }
 
 async function deleteBook(c, id) {
   requireUser(c);
-  const b = await c.db.prepare('SELECT id, owner, size FROM books WHERE id = ?1').bind(id).first();
+  const b = await c.db.prepare('SELECT id, owner, size, title FROM books WHERE id = ?1').bind(id).first();
   if (!b || (b.owner !== c.user.id && !c.user.is_admin)) throw new HttpError(404, 'not_found');
-  await c.db.batch([...deleteBookStmts(c.db, id), c.db.prepare('UPDATE users SET storage = MAX(0, storage - ?1) WHERE id = ?2').bind(b.size, b.owner)]);
+  const stmts = [...deleteBookStmts(c.db, id), c.db.prepare('UPDATE users SET storage = MAX(0, storage - ?1) WHERE id = ?2').bind(b.size, b.owner)];
+  if (b.owner !== c.user.id) stmts.push(c.db.prepare("INSERT INTO notes (user_id, kind, actor, info, created) VALUES (?1, 'removed', '', ?2, ?3)").bind(b.owner, b.title.slice(0, 120), now()));
+  await c.db.batch(stmts);
+  if (b.owner !== c.user.id) await logEvent(c, 'mod.book_remove', { target: b.owner, info: b.title.slice(0, 80) });
   return out(c, { ok: true });
 }
 
 async function likeBook(c, id) {
-  requireUser(c);
+  requireActive(c);
   await limit(c, 'like:' + c.user.id, 500, DAY);
   if (!canRead(c, await bookRow(c, id))) throw new HttpError(404, 'not_found');
   const on = !!(await readBody(c)).on;
@@ -426,6 +351,7 @@ async function likeBook(c, id) {
 }
 
 async function reportBook(c, id) {
+  if (c.user) requireActive(c);
   await limit(c, 'rep:' + c.ip, 20, DAY);
   const b = await c.db.prepare('SELECT id, status FROM books WHERE id = ?1').bind(id).first();
   if (!b || b.status === 'removed') throw new HttpError(404, 'not_found');
@@ -433,8 +359,9 @@ async function reportBook(c, id) {
   const reason = REASONS.includes(body.reason) ? body.reason : 'other';
   const details = text(body.details, { max: 1000, multiline: true });
   const reporter = c.user ? 'u:' + c.user.id : 'ip:' + c.ip;
-  const r = await c.db.prepare('INSERT OR IGNORE INTO reports (book_id, reporter, reason, details, created) VALUES (?1, ?2, ?3, ?4, ?5)').bind(id, reporter, reason, details, now()).run();
+  const r = await c.db.prepare('INSERT OR IGNORE INTO reports (book_id, reporter, reason, details, created, ip) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(id, reporter, reason, details, now(), c.ip).run();
   if (r.meta?.changes) {
+    bump(c.db, 'rep');
     await c.db.prepare("UPDATE books SET reports = reports + 1, status = CASE WHEN status = 'ok' AND reports + 1 >= ?2 THEN 'hidden' ELSE status END WHERE id = ?1").bind(id, REPORTS_TO_HIDE).run();
   }
   return out(c, { ok: true });
@@ -477,7 +404,7 @@ async function myLibrary(c) {
   const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
   return out(c, {
     books: rows.map((r) => ({ ...bookOut(r), added: r.added, progress: r.p_updated ? { pos: parse(r.p_pos), pct: r.p_pct, updated: r.p_updated } : null })),
-    storage: c.user.storage, quota: quota(c.env),
+    storage: c.user.storage, quota: quota(c.env, c.site, c.user),
   });
 }
 
@@ -525,34 +452,15 @@ async function adminClaim(c) {
   const [a, b] = await Promise.all([sha256(token), sha256(String(c.env.ADMIN_TOKEN))]);
   let d = 0;
   for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
-  if (d) throw new HttpError(403, 'forbidden');
+  if (d) { await logEvent(c, 'admin_key_fail'); throw new HttpError(403, 'forbidden'); }
   await c.db.prepare('UPDATE users SET is_admin = 1 WHERE id = ?1').bind(c.user.id).run();
-  return out(c, { user: meUser({ ...c.user, is_admin: 1 }, c.env) });
+  await logEvent(c, 'mod.role', { target: c.user.id, info: 'admin (key)' });
+  return out(c, { user: meUser({ ...c.user, is_admin: 1 }, c) });
 }
 
-async function adminQueue(c) {
-  requireAdmin(c);
-  const rows = (await c.db.prepare(`SELECT ${BOOK_COLS}, (SELECT group_concat(reason) FROM reports r WHERE r.book_id = b.id) AS reasons FROM books b JOIN users u ON u.id = b.owner WHERE b.status != 'removed' AND (b.reports > 0 OR b.status = 'hidden') ORDER BY (b.status = 'hidden') DESC, b.reports DESC LIMIT 200`).all()).results;
-  return out(c, { books: rows.map((r) => ({ ...bookOut(r), reports: r.reports, reasons: [...new Set((r.reasons || '').split(',').filter(Boolean))] })) });
+async function status(c) {
+  return out(c, { ok: true, user: c.user ? { ...meUser(c.user, c), unread: await unreadNotes(c) } : null, site: publicSite(c.site) });
 }
-
-async function adminAction(c, id) {
-  requireAdmin(c);
-  const { action } = await readBody(c);
-  const b = await c.db.prepare('SELECT id, owner, size FROM books WHERE id = ?1').bind(id).first();
-  if (!b) throw new HttpError(404, 'not_found');
-  if (action === 'restore') {
-    await c.db.batch([
-      c.db.prepare("UPDATE books SET status = 'ok', reports = 0 WHERE id = ?1").bind(id),
-      c.db.prepare('DELETE FROM reports WHERE book_id = ?1').bind(id),
-    ]);
-  } else if (action === 'remove') {
-    await c.db.batch([...deleteBookStmts(c.db, id), c.db.prepare('UPDATE users SET storage = MAX(0, storage - ?1) WHERE id = ?2').bind(b.size, b.owner)]);
-  } else throw new HttpError(400, 'bad_action');
-  return out(c, { ok: true });
-}
-
-const status = (c) => out(c, { ok: true, user: c.user ? meUser(c.user, c.env) : null });
 
 // ---------------- Перенос библиотеки на новый адрес сайта ----------------
 // Старый адрес загружает резервную копию и получает код; новый адрес по коду скачивает её
@@ -605,12 +513,9 @@ async function claimTransfer(c) {
   const headers = { 'Content-Type': 'application/gzip', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
   // Вход в тот же профиль выдаётся один раз
   if (tr.user_id && await c.db.prepare('SELECT 1 FROM users WHERE id = ?1').bind(tr.user_id).first()) {
-    const token = rid(32);
-    await c.db.batch([
-      c.db.prepare('INSERT INTO sessions (id, user_id, created, expires) VALUES (?1, ?2, ?3, ?4)').bind(await hashHex(token), tr.user_id, now(), now() + SESSION_DAYS * DAY),
-      c.db.prepare('UPDATE transfers SET user_id = NULL WHERE id = ?1').bind(tr.id),
-    ]);
-    headers['Set-Cookie'] = sessionCookie(token, SESSION_DAYS * DAY);
+    const ses = await newSession(c, tr.user_id);
+    await c.db.batch([ses.stmt, c.db.prepare('UPDATE transfers SET user_id = NULL WHERE id = ?1').bind(tr.id)]);
+    headers['Set-Cookie'] = sessionCookie(ses.token, SESSION_DAYS * DAY);
     headers['X-Fixa-Session'] = '1';
   } else if (c.setCookie) headers['Set-Cookie'] = c.setCookie;
   return new Response(concatBytes(rows.map((r) => bytesOf(r.data))), { headers });
@@ -623,14 +528,6 @@ async function finishTransfer(c) {
     c.db.prepare('DELETE FROM transfers WHERE id = ?1').bind(tr.id),
   ]);
   return out(c, { ok: true });
-}
-
-async function cleanup(db) {
-  const t = now();
-  await db.batch(['challenges', 'sessions'].map((tbl) => db.prepare(`DELETE FROM ${tbl} WHERE expires < ?1`).bind(t))
-    .concat(db.prepare('DELETE FROM rl WHERE reset < ?1').bind(t))
-    .concat(db.prepare('DELETE FROM transfer_blobs WHERE tid IN (SELECT id FROM transfers WHERE expires < ?1)').bind(t))
-    .concat(db.prepare('DELETE FROM transfers WHERE expires < ?1').bind(t)));
 }
 
 const ID = '([\\w-]{6,32})';
@@ -649,6 +546,7 @@ const ROUTES = [
   ['PUT', /^\/api\/me\/stats$/, putStats],
   ['GET', /^\/api\/users\/([A-Za-z0-9_]{3,20})$/, getUser],
   ['GET', /^\/api\/books$/, listBooks],
+  ['GET', /^\/api\/books\/random$/, randomBook],
   ['POST', /^\/api\/books$/, uploadBook],
   ['GET', new RegExp(`^/api/books/${ID}$`), getBook],
   ['PATCH', new RegExp(`^/api/books/${ID}$`), patchBook],
@@ -661,8 +559,8 @@ const ROUTES = [
   ['POST', /^\/api\/transfer\/claim$/, claimTransfer],
   ['POST', /^\/api\/transfer\/done$/, finishTransfer],
   ['POST', /^\/api\/admin\/claim$/, adminClaim],
-  ['GET', /^\/api\/admin\/queue$/, adminQueue],
-  ['POST', new RegExp(`^/api/admin/books/${ID}$`), adminAction],
+  ...socialRoutes,
+  ...adminRoutes,
 ];
 
 // Соль для хэшей IP: из секрета IP_SALT или случайная, созданная один раз и сохранённая в базе
@@ -701,6 +599,10 @@ export async function guardFetch(request, env) {
   await limit({ db: env.DB }, 'fetch:' + await ipHash(env, request), 60, 3600);
 }
 
+// В режиме «только чтение» остаются вход/выход и панель модератора
+const READONLY_OK = /^\/api\/(auth|admin)\//;
+const limitLogged = new Map();
+
 export async function handlePortal(request, env, ctx) {
   const url = new URL(request.url);
   let route = null, args = [];
@@ -708,15 +610,20 @@ export async function handlePortal(request, env, ctx) {
     const m = re.exec(url.pathname);
     if (m && method === request.method) { route = fn; args = m.slice(1); break; }
   }
-  const c = { request, env, url, ctx, db: env.DB, user: null, sid: null, setCookie: null };
+  const c = { request, env, url, ctx, db: env.DB, user: null, sid: null, setCookie: null, site: null };
+  let ready = false;
   try {
     if (!route) throw new HttpError(404, 'not_found');
     if (flooded(request)) throw new HttpError(429, 'rate_limited');
     if (!env.DB) throw new HttpError(503, 'portal_unavailable');
     await ensureSchema(env.DB);
+    ready = true;
     c.origin = env.ORIGIN || url.origin;
     c.rpId = env.RP_ID || url.hostname;
     c.ip = await ipHash(env, request);
+    c.site = await getSite(env.DB);
+    bump(env.DB, 'req');
+    visit(env.DB, c.ip); // уникальные адреса за день — «посетители портала»
     if (request.method !== 'GET') {
       // Защита от CSRF: свой заголовок (чужой сайт не может его поставить без CORS) и тот же Origin
       if (request.headers.get('X-Fixa') !== '1') throw new HttpError(403, 'csrf');
@@ -726,22 +633,48 @@ export async function handlePortal(request, env, ctx) {
     const token = getCookie(request, 'fx_s');
     if (token && /^[\w-]{30,60}$/.test(token)) {
       const sid = await hashHex(token);
-      const row = await env.DB.prepare('SELECT u.*, s.expires AS s_exp FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?1 AND s.expires > ?2').bind(sid, now()).first();
+      const t = now();
+      const row = await env.DB.prepare('SELECT u.*, s.expires AS s_exp, s.last_seen AS s_seen FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?1 AND s.expires > ?2').bind(sid, t).first();
       if (row) {
         c.user = row; c.sid = sid;
-        if (row.s_exp - now() < (SESSION_DAYS - 180) * DAY) {
-          await env.DB.prepare('UPDATE sessions SET expires = ?1 WHERE id = ?2').bind(now() + SESSION_DAYS * DAY, sid).run();
+        if (row.s_exp - t < (SESSION_DAYS - 180) * DAY) {
+          await env.DB.prepare('UPDATE sessions SET expires = ?1 WHERE id = ?2').bind(t + SESSION_DAYS * DAY, sid).run();
           c.setCookie = sessionCookie(token, SESSION_DAYS * DAY);
         }
+        // «Был в сети» обновляется не чаще раза в час — две записи в базу на активного человека в час
+        if (t - row.s_seen > 3600) {
+          await background(c, env.DB.batch([
+            env.DB.prepare('UPDATE sessions SET last_seen = ?1, ip = ?2, country = ?3, ua = ?4 WHERE id = ?5').bind(t, c.ip, countryOf(request), uaLabel(request), sid),
+            env.DB.prepare('UPDATE users SET last_seen = ?1 WHERE id = ?2').bind(t, row.id),
+          ]));
+        }
       }
+    }
+    if (request.method !== 'GET' && !isStaff(c.user) && url.pathname !== '/api/auth/logout') {
+      if (await isBlocked(env.DB, c.ip)) throw new HttpError(403, 'blocked');
+      if (c.site.readonly && !READONLY_OK.test(url.pathname)) throw new HttpError(503, 'readonly');
     }
     const res = await route(c, ...args);
     if (Math.random() < 0.02) await background(c, cleanup(env.DB));
     return res;
   } catch (e) {
-    if (e instanceof HttpError) return out(c, { error: e.code }, e.status);
+    if (e instanceof HttpError) {
+      if (e.status === 429 && ready) {
+        bump(env.DB, 'rl');
+        // В журнал — не чаще раза в 10 минут с одного адреса
+        if (c.ip && Date.now() - (limitLogged.get(c.ip) || 0) > 600000) {
+          if (limitLogged.size > 5000) limitLogged.clear();
+          limitLogged.set(c.ip, Date.now());
+          await logEvent(c, 'limit', { info: url.pathname.slice(0, 80) });
+        }
+      }
+      return out(c, { error: e.code }, e.status);
+    }
     if (e instanceof AuthError) return out(c, { error: 'auth_failed', detail: e.message }, 400);
     console.error('portal error', e);
+    if (ready) bump(env.DB, 'err');
     return out(c, { error: 'server_error' }, 500);
+  } finally {
+    if (ready) await background(c, flushMeters(env.DB));
   }
 }

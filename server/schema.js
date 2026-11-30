@@ -23,14 +23,69 @@ export const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS user_stats (user_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS transfers (id TEXT PRIMARY KEY, user_id TEXT, size INTEGER NOT NULL, chunks INTEGER NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS transfer_blobs (tid TEXT NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (tid, idx))',
+  "CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, book_id TEXT NOT NULL, user_id TEXT NOT NULL, parent TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ok', reports INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)",
+  'CREATE INDEX IF NOT EXISTS comments_book ON comments(book_id, created)',
+  'CREATE INDEX IF NOT EXISTS comments_user ON comments(user_id, created)',
+  'CREATE INDEX IF NOT EXISTS comments_new ON comments(created)',
+  'CREATE TABLE IF NOT EXISTS comment_reports (comment_id TEXT NOT NULL, reporter TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (comment_id, reporter))',
+  'CREATE TABLE IF NOT EXISTS follows (user_id TEXT NOT NULL, target TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (user_id, target))',
+  'CREATE INDEX IF NOT EXISTS follows_target ON follows(target)',
+  "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, kind TEXT NOT NULL, actor TEXT NOT NULL DEFAULT '', book_id TEXT NOT NULL DEFAULT '', comment_id TEXT NOT NULL DEFAULT '', info TEXT NOT NULL DEFAULT '', seen INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)",
+  'CREATE INDEX IF NOT EXISTS notes_user ON notes(user_id, id)',
+  "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, kind TEXT NOT NULL, actor TEXT NOT NULL DEFAULT '', target TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '', info TEXT NOT NULL DEFAULT '')",
+  'CREATE INDEX IF NOT EXISTS log_actor ON log(actor, id)',
+  'CREATE INDEX IF NOT EXISTS log_target ON log(target, id)',
+  "CREATE TABLE IF NOT EXISTS blocks (key TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT '', by TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, expires INTEGER NOT NULL)",
+  'CREATE TABLE IF NOT EXISTS daily (day INTEGER NOT NULL, k TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, k))',
+  'CREATE TABLE IF NOT EXISTS visits (day INTEGER NOT NULL, ip TEXT NOT NULL, PRIMARY KEY (day, ip))',
+  'CREATE INDEX IF NOT EXISTS likes_created ON likes(created)',
+  'CREATE INDEX IF NOT EXISTS library_added ON library(added)',
 ];
+
+// Новые столбцы старых таблиц. Версия хранится в meta.schema_v; команды выполняются по одной,
+// «столбец уже есть» — не ошибка (так обновление переживает обрыв посередине).
+const VERSION = 1;
+const MIGRATIONS = [
+  "ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE users ADD COLUMN muted INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE users ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE users ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE users ADD COLUMN quota_mb INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE users ADD COLUMN followers INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE sessions ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE sessions ADD COLUMN ua TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE sessions ADD COLUMN country TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE books ADD COLUMN genre TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE books ADD COLUMN featured INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE books ADD COLUMN comments INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE reports ADD COLUMN ip TEXT NOT NULL DEFAULT ''",
+  'CREATE INDEX IF NOT EXISTS books_featured ON books(featured)',
+  'CREATE INDEX IF NOT EXISTS sessions_seen ON sessions(last_seen)',
+  'CREATE INDEX IF NOT EXISTS sessions_ip ON sessions(ip)',
+];
+
+async function migrate(db) {
+  const row = await db.prepare("SELECT v FROM meta WHERE k = 'schema_v'").first();
+  if (Number(row?.v) >= VERSION) return;
+  const done = db.prepare("INSERT INTO meta (k, v) VALUES ('schema_v', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1").bind(String(VERSION));
+  // Обычный путь — всё одной пачкой (один запрос к базе). Если часть столбцов уже есть
+  // (обновление оборвалось или идёт на соседнем сервере) — доделываем по одной команде.
+  try { await db.batch([...MIGRATIONS.map((sql) => db.prepare(sql)), done]); return; } catch {}
+  for (const sql of MIGRATIONS) {
+    try { await db.prepare(sql).run(); }
+    catch (e) { if (!/duplicate column|already exists/i.test(String(e?.message || e))) throw e; }
+  }
+  await done.run();
+}
 
 const ready = new WeakMap();
 
 export function ensureSchema(db) {
   let p = ready.get(db);
   if (!p) {
-    p = db.batch(SCHEMA.map((s) => db.prepare(s))).catch((e) => { ready.delete(db); throw e; });
+    p = db.batch(SCHEMA.map((s) => db.prepare(s))).then(() => migrate(db)).catch((e) => { ready.delete(db); throw e; });
     ready.set(db, p);
   }
   return p;

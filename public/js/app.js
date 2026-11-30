@@ -194,7 +194,7 @@ function tabBar(active) {
   const tab = (key, hash, ic, label) => h('button', {
     class: 'tab' + (active === key ? ' on' : ''), 'aria-current': active === key ? 'page' : null,
     onClick: () => { if (view.key === key) window.scrollTo({ top: 0, behavior: 'smooth' }); else ctx.go(hash); },
-  }, key === 'me' && me ? avatarEl(me, 24) : icon(ic, 23), h('span', { text: label }));
+  }, key === 'me' && me ? avatarEl(me, 24) : icon(ic, 23), h('span', { text: label }), key === 'me' && me?.unread ? h('i', { class: 'tab-dot', 'aria-hidden': 'true' }) : null);
   return h('nav', { class: 'tabbar', 'aria-label': t('navigation') },
     tab('library', '#/', 'book', t('library')), tab('portal', '#/portal', 'globe', t('portal')), tab('me', '#/me', 'user', t('profile')));
 }
@@ -429,6 +429,7 @@ function parseHash(hash) {
   const u = /^#\/u\/([A-Za-z0-9_]{3,20})$/.exec(hash);
   if (u) return { key: 'user:' + u[1].toLowerCase(), handle: u[1] };
   if (hash === '#/me') return { key: 'me' };
+  if (hash === '#/admin' || hash.startsWith('#/admin/')) return { key: 'admin', sub: hash.slice(8) };
   return { key: 'library', sub: hash.replace(/^#\/?/, '') };
 }
 
@@ -461,6 +462,13 @@ async function route(opts = {}) {
       cleanup = r.cleanup; view.onSub = r.onSub;
     } else if (p.key === 'me') {
       cleanup = renderMe(root, ctx, { animate: opts.animate }).cleanup;
+    } else if (p.key === 'admin') {
+      // Панель модератора — отдельный модуль, грузится только у команды; сервер всё равно проверяет права
+      if (!cachedMe()?.isAdmin) { history.replaceState(null, '', '#/me'); return route(opts); }
+      try {
+        const r = (await import('./admin.js')).renderAdmin(root, ctx, { sub: p.sub });
+        cleanup = r.cleanup; view.onSub = r.onSub;
+      } catch { history.replaceState(null, '', '#/me'); return route(opts); }
     } else if (p.handle) {
       cleanup = renderUser(root, ctx, p.handle).cleanup;
     } else {
@@ -562,10 +570,16 @@ window.addEventListener('offline', () => toast(t('offline')));
   let statsTimer = 0;
   onStats(() => { if (cachedMe()) { clearTimeout(statsTimer); statsTimer = setTimeout(() => pushStats(), 20000); } });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && cachedMe()) pushStats({ keepalive: true }); });
+  // Вернулись в приложение — подтянуть профиль и счётчик уведомлений (не чаще раза в минуту)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !cachedMe() || Date.now() - (window.__fixaLastSeenCheck || 0) < 60000) return;
+    window.__fixaLastSeenCheck = Date.now();
+    refreshMe();
+  });
   onAuth((me) => {
     if (me) scheduleSync(1500);
     const nav = document.querySelector('.tabbar');
-    if (nav && !location.hash.startsWith('#/read')) nav.replaceWith(tabBar(TABS.find((k) => k === view.key) || 'library'));
+    if (nav && !location.hash.startsWith('#/read')) nav.replaceWith(tabBar(view.key === 'admin' ? 'me' : view.key.startsWith('user:') ? 'portal' : TABS.find((k) => k === view.key) || 'library'));
   });
   const opens = countOpen();
   if (moveCode) claimSheet(ctx, moveCode);

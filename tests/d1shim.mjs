@@ -17,7 +17,7 @@ export function createD1(path = ':memory:') {
     async all() { return { results: db.prepare(this.sql).all(...this.params).map(fix), success: true, meta: {} }; }
     async run() {
       const st = db.prepare(this.sql);
-      if (/\bRETURNING\b/i.test(this.sql)) { const rows = st.all(...this.params).map(fix); return { success: true, results: rows, meta: { changes: rows.length } }; }
+      if (/\bRETURNING\b/i.test(this.sql) || /^\s*(SELECT|WITH)\b/i.test(this.sql)) { const rows = st.all(...this.params).map(fix); return { success: true, results: rows, meta: { changes: rows.length } }; }
       const r = st.run(...this.params);
       return { success: true, results: [], meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
     }
