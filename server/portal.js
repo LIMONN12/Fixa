@@ -8,6 +8,9 @@ const SESSION_DAYS = 400;
 const MAX_BOOK = 15 * 1024 * 1024; // сжатый текст одной книги
 const CHUNK = 1000 * 1000;         // строка D1 — не больше 2 МБ
 const REPORTS_TO_HIDE = 3;         // столько разных жалоб — и книга скрывается до решения модератора
+const MAX_TRANSFER = 60 * 1024 * 1024; // резервная копия при переезде на новый адрес
+const TRANSFER_HOURS = 24;
+const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // без похожих 0/O и 1/I
 const REASONS = ['copyright', 'illegal', 'spam', 'other'];
 const RESERVED = new Set(['admin', 'administrator', 'api', 'fixa', 'support', 'help', 'me', 'portal', 'root', 'system', 'moderator', 'mod', 'official', 'settings', 'null', 'undefined']);
 export const AVATARS = ['📚', '📖', '🦉', '🦊', '🐱', '🐶', '🐼', '🦄', '🐧', '🐢', '🦋', '🐝', '🌙', '☀️', '🌿', '🌸', '🍀', '🌊', '🔥', '⚡', '🚀', '🎧', '☕', '🍵', '🎨', '🧠', '💡', '🎯', '🏔️', '👾'];
@@ -474,10 +477,78 @@ async function adminAction(c, id) {
 
 const status = (c) => out(c, { ok: true, user: c.user ? meUser(c.user, c.env) : null });
 
+// ---------------- Перенос библиотеки на новый адрес сайта ----------------
+// Старый адрес загружает резервную копию и получает код; новый адрес по коду скачивает её
+// и (если человек был в профиле) получает вход в тот же профиль. Код живёт 24 часа.
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => CODE_ABC[b % 32]).join('');
+const cleanCode = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+async function createTransfer(c) {
+  await limit(c, 'tr:' + c.ip, 8, 3600);
+  if (Number(c.request.headers.get('Content-Length') || 0) > MAX_TRANSFER) throw new HttpError(413, 'too_large');
+  const data = new Uint8Array(await c.request.arrayBuffer());
+  if (data.length > MAX_TRANSFER) throw new HttpError(413, 'too_large');
+  if (data.length < 20 || data[0] !== 0x1f || data[1] !== 0x8b) throw new HttpError(400, 'bad_content');
+  const code = newCode(), id = await hashHex('transfer:' + code), t = now();
+  const chunks = Math.ceil(data.length / CHUNK);
+  await c.db.prepare('INSERT INTO transfers (id, user_id, size, chunks, created, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
+    .bind(id, c.user?.id || null, data.length, chunks, t, t + TRANSFER_HOURS * 3600).run();
+  for (let i = 0; i < chunks; i += 8) {
+    const stmts = [];
+    for (let j = i; j < Math.min(chunks, i + 8); j++) {
+      stmts.push(c.db.prepare('INSERT INTO transfer_blobs (tid, idx, data) VALUES (?1, ?2, ?3)').bind(id, j, data.slice(j * CHUNK, (j + 1) * CHUNK).buffer));
+    }
+    await c.db.batch(stmts);
+  }
+  return out(c, { code, expires: t + TRANSFER_HOURS * 3600, withProfile: !!c.user }, 201);
+}
+
+async function findTransfer(c) {
+  const body = await readBody(c, 1024);
+  const code = cleanCode(body.code);
+  if (code.length !== 10) throw new HttpError(400, 'bad_code');
+  const id = await hashHex('transfer:' + code);
+  const tr = await c.db.prepare('SELECT * FROM transfers WHERE id = ?1 AND expires > ?2').bind(id, now()).first();
+  if (!tr) {
+    await limit(c, 'trc:' + c.ip, 20, 3600); // перебор кодов
+    throw new HttpError(404, 'bad_code');
+  }
+  return tr;
+}
+
+async function claimTransfer(c) {
+  const tr = await findTransfer(c);
+  const rows = (await c.db.prepare('SELECT data FROM transfer_blobs WHERE tid = ?1 ORDER BY idx').bind(tr.id).all()).results;
+  if (rows.length !== tr.chunks) throw new HttpError(500, 'broken_transfer');
+  const headers = { 'Content-Type': 'application/gzip', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+  // Вход в тот же профиль выдаётся один раз
+  if (tr.user_id && await c.db.prepare('SELECT 1 FROM users WHERE id = ?1').bind(tr.user_id).first()) {
+    const token = rid(32);
+    await c.db.batch([
+      c.db.prepare('INSERT INTO sessions (id, user_id, created, expires) VALUES (?1, ?2, ?3, ?4)').bind(await hashHex(token), tr.user_id, now(), now() + SESSION_DAYS * DAY),
+      c.db.prepare('UPDATE transfers SET user_id = NULL WHERE id = ?1').bind(tr.id),
+    ]);
+    headers['Set-Cookie'] = sessionCookie(token, SESSION_DAYS * DAY);
+    headers['X-Fixa-Session'] = '1';
+  } else if (c.setCookie) headers['Set-Cookie'] = c.setCookie;
+  return new Response(concatBytes(rows.map((r) => bytesOf(r.data))), { headers });
+}
+
+async function finishTransfer(c) {
+  const tr = await findTransfer(c);
+  await c.db.batch([
+    c.db.prepare('DELETE FROM transfer_blobs WHERE tid = ?1').bind(tr.id),
+    c.db.prepare('DELETE FROM transfers WHERE id = ?1').bind(tr.id),
+  ]);
+  return out(c, { ok: true });
+}
+
 async function cleanup(db) {
   const t = now();
   await db.batch(['challenges', 'sessions'].map((tbl) => db.prepare(`DELETE FROM ${tbl} WHERE expires < ?1`).bind(t))
-    .concat(db.prepare('DELETE FROM rl WHERE reset < ?1').bind(t)));
+    .concat(db.prepare('DELETE FROM rl WHERE reset < ?1').bind(t))
+    .concat(db.prepare('DELETE FROM transfer_blobs WHERE tid IN (SELECT id FROM transfers WHERE expires < ?1)').bind(t))
+    .concat(db.prepare('DELETE FROM transfers WHERE expires < ?1').bind(t)));
 }
 
 const ID = '([\\w-]{6,32})';
@@ -502,6 +573,9 @@ const ROUTES = [
   ['POST', new RegExp(`^/api/books/${ID}/like$`), likeBook],
   ['POST', new RegExp(`^/api/books/${ID}/report$`), reportBook],
   ['POST', new RegExp(`^/api/books/${ID}/save$`), saveToLibrary],
+  ['POST', /^\/api\/transfer$/, createTransfer],
+  ['POST', /^\/api\/transfer\/claim$/, claimTransfer],
+  ['POST', /^\/api\/transfer\/done$/, finishTransfer],
   ['POST', /^\/api\/admin\/claim$/, adminClaim],
   ['GET', /^\/api\/admin\/queue$/, adminQueue],
   ['POST', new RegExp(`^/api/admin/books/${ID}$`), adminAction],

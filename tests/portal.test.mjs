@@ -250,3 +250,50 @@ test('частота регистраций с одного адреса огр�
   for (let i = 0; i < 11; i++) last = await cl.call('POST', '/api/auth/options', { mode: 'register', name: 'Спам', handle: 'spam' + i });
   assert.equal(last.status, 429);
 });
+
+test('перенос на новый адрес: код, библиотека и вход в профиль', async () => {
+  const env = newEnv();
+  const auth = await softAuthenticator(RP);
+  const old = client(env);
+  assert.equal((await register(old, auth, { handle: 'mover' })).status, 200);
+  const backup = gzipSync(Buffer.from(JSON.stringify({ app: 'fixa', v: 1, books: [], pad: 'x'.repeat(2_500_000) })));
+  const big = new Uint8Array(2_600_000); big.set(backup); // несколько кусков
+  big.set(gzipSync(Buffer.from('y'.repeat(10))).subarray(0, 2), 0);
+  const up = await old.call('POST', '/api/transfer', big);
+  assert.equal(up.status, 201);
+  assert.match(up.data.code, /^[A-HJ-NP-Z2-9]{10}$/);
+  assert.equal(up.data.withProfile, true);
+
+  const fresh = client(env);
+  assert.equal((await fresh.call('POST', '/api/transfer/claim', { code: 'AAAAA-AAAAA' })).status, 404);
+  const pretty = up.data.code.slice(0, 5).toLowerCase() + '-' + up.data.code.slice(5);
+  const got = await fresh.call('POST', '/api/transfer/claim', { code: pretty });
+  assert.equal(got.status, 200);
+  assert.deepEqual(Buffer.from(got.data), Buffer.from(big));
+  assert.equal(got.res.headers.get('X-Fixa-Session'), '1');
+  const me = await fresh.call('GET', '/api/me');
+  assert.equal(me.data.user.handle, 'mover');
+
+  // Второй раз данные отдаются, но вход — нет
+  const other = client(env);
+  const again = await other.call('POST', '/api/transfer/claim', { code: up.data.code });
+  assert.equal(again.status, 200);
+  assert.equal(again.res.headers.get('X-Fixa-Session'), null);
+  assert.equal((await other.call('GET', '/api/me')).status, 401);
+
+  assert.equal((await fresh.call('POST', '/api/transfer/done', { code: up.data.code })).status, 200);
+  assert.equal((await fresh.call('POST', '/api/transfer/claim', { code: up.data.code })).status, 404);
+
+  const anon = client(env);
+  const bad = await anon.call('POST', '/api/transfer', new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]));
+  assert.equal(bad.status, 400);
+  const anonUp = await anon.call('POST', '/api/transfer', gzipSync(Buffer.from('{}')));
+  assert.equal(anonUp.status, 201);
+  assert.equal(anonUp.data.withProfile, false);
+});
+
+test('www-адрес перенаправляется на основной', async () => {
+  const res = await worker.fetch(new Request('https://www.fixareading.com/legal/terms.html?a=1'), newEnv(), { waitUntil() {} });
+  assert.equal(res.status, 301);
+  assert.equal(res.headers.get('Location'), 'https://fixareading.com/legal/terms.html?a=1');
+});

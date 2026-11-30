@@ -145,7 +145,7 @@ export function authSheet({ reason, onDone } = {}) {
 }
 
 /** Ещё один ключ (например, для компьютера или Android-телефона) */
-export function addPasskeySheet() {
+export function addPasskeySheet({ title = t('addPasskey'), text = t('addPasskeyText') } = {}) {
   const err = h('p', { class: 'auth-err', role: 'alert' });
   let opts = null;
   const btn = h('button', { class: 'btn primary big', disabled: true, onClick: async () => {
@@ -158,7 +158,7 @@ export function addPasskeySheet() {
     } catch (e) { err.textContent = errorText(e); }
   } }, icon('key', 20), t('addPasskey'));
   const s = sheet(h('div', { class: 'auth' },
-    h('div', { class: 'auth-hero' }, h('div', { class: 'auth-badge' }, icon('key', 28)), h('h3', { class: 'sheet-title', text: t('addPasskey') }), h('p', { class: 'muted', text: t('addPasskeyText') })),
+    h('div', { class: 'auth-hero' }, h('div', { class: 'auth-badge' }, icon('key', 28)), h('h3', { class: 'sheet-title', text: title }), h('p', { class: 'muted', text })),
     btn, err));
   api('/api/auth/options', { method: 'POST', body: { mode: 'add' } }).then((o) => { opts = o; btn.disabled = false; }).catch((e) => { err.textContent = errorText(e); });
 }

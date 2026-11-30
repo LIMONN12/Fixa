@@ -16,6 +16,7 @@ import { avatarEl } from './auth.js';
 import { scheduleSync } from './cloud.js';
 import { backupSheet, trashSheet, purgeTrash } from './backup.js';
 import { applyMirror } from './positions.js';
+import { moveBanner, claimSheet, isOldHost } from './move.js';
 import { renderReader } from './reader.js';
 import { supportSheet, supportBanner, maybeRemind, countOpen, openPatreon } from './support.js';
 import { importFile, ImportError, ACCEPT, MAX_FILE_MB, textToBook, htmlToBook, sanitizeBook } from './importers/index.js';
@@ -149,7 +150,7 @@ async function renderLibrary({ animate = false } = {}) {
   const fab = h('button', { class: 'fab', onClick: addMenu }, icon('plus'), h('span', { text: t('add') }));
   const drop = h('div', { class: 'drop-hint', text: t('addFile') });
 
-  const page = h('div', { class: 'library lib-' + settings.libraryView }, header, h('main', { class: 'lib-main' }, installCta(), search, content), fab, drop, tabBar('library'));
+  const page = h('div', { class: 'library lib-' + settings.libraryView }, header, h('main', { class: 'lib-main' }, moveBanner(ctx), installCta(), search, content), fab, drop, tabBar('library'));
   root.replaceChildren(page);
   if (docs.length) paint();
 
@@ -200,7 +201,7 @@ function tabBar(active) {
 
 function installCta() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  if (standalone || localStorage.getItem('fixa.installDismissed')) return null;
+  if (standalone || isOldHost() || localStorage.getItem('fixa.installDismissed')) return null;
   const ios = IS_IOS;
   if (!deferredInstall && !ios) return null;
   const el = h('div', { class: 'install' },
@@ -314,7 +315,10 @@ function settingsSheet() {
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/me'), 220); } },
         cachedMe() ? avatarEl(cachedMe(), 26) : icon('user'), h('span', {}, h('strong', { text: cachedMe()?.name || t('profileTitle') }), h('small', { class: 'block muted', text: cachedMe() ? '@' + cachedMe().handle : t('profileShort') })), h('span', { class: 'chev', text: '›' })),
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => backupSheet(ctx), 220); } }, icon('shield'), t('backupTitle'), h('span', { class: 'chev', text: '›' })),
-      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => trashSheet(ctx), 220); } }, icon('trash'), t('trash'), h('span', { class: 'chev', text: '›' }))),
+      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => trashSheet(ctx), 220); } }, icon('trash'), t('trash'), h('span', { class: 'chev', text: '›' })),
+      isOldHost()
+        ? h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./move.js').then((m) => m.moveSheet(ctx)), 220); } }, icon('globe'), t('moveTitle', { host: CONFIG.homeHost }), h('span', { class: 'chev', text: '›' }))
+        : h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => claimSheet(ctx), 220); } }, icon('download'), t('moveClaimTitle'), h('span', { class: 'chev', text: '›' }))),
     h('section', { class: 'group' },
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/stats'), 220); } }, icon('chart'), t('statsTitle'), h('span', { class: 'chev', text: '›' })),
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./speedtest.js').then((m) => m.openSpeedTest(ctx)), 220); } }, icon('bolt'), t('speedTest'), h('span', { class: 'chev', text: '›' }))),
@@ -507,6 +511,10 @@ window.addEventListener('offline', () => toast(t('offline')));
 (async function start() {
   document.documentElement.lang = lang;
   applyLook();
+  // Пришли по ссылке переезда со старого адреса: #/move/КОД
+  const mv = /^#\/move\/([A-Za-z0-9]{5}-?[A-Za-z0-9]{5})$/.exec(location.hash);
+  const moveCode = mv ? mv[1].replace('-', '').toUpperCase() : '';
+  if (mv) { history.replaceState(null, '', '#/'); setSetting('onboarded', true); }
   await seedSample();
   purgeTrash().catch(() => {});
   // Приложение закрыли посреди книги — открываем её снова на том же месте
@@ -528,7 +536,8 @@ window.addEventListener('offline', () => toast(t('offline')));
     if (nav && !location.hash.startsWith('#/read')) nav.replaceWith(tabBar(TABS.find((k) => k === view.key) || 'library'));
   });
   const opens = countOpen();
-  if (!settings.onboarded) onboarding();
+  if (moveCode) claimSheet(ctx, moveCode);
+  else if (!settings.onboarded) onboarding();
   else if (opens > 1) maybeRemind('open');
   handleShare();
   // Открытие файлов из системы (установленное PWA на Android/ПК)
