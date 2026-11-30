@@ -505,6 +505,13 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
     kind: 'paged',
     jumpTo,
     revealAt,
+    /** Абзацы на текущей странице: от того, что идёт с её верха, до последнего, который на ней начинается */
+    pageRange() {
+      const from = paraAtPage(page);
+      let to = lefts.length - 1;
+      if (page < pageCount - 1) { to = paraAtPage(page + 1); if ((lefts[to] || 0) >= (page + 1) * stride - 2) to -= 1; }
+      return { ch, from, to: Math.max(from, to) };
+    },
     /** Отрисованные абзацы: [элемент, глава, номер абзаца] */
     paras: () => [...pages.querySelectorAll('p[data-p]')].map((el) => [el, ch, Number(el.dataset.p)]),
     relayout,

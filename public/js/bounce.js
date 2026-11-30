@@ -12,7 +12,7 @@ const MAX_KICK = 3400;     // предел скорости отскока, px/�
 const PTR_AT = 64;         // на сколько пикселей нужно оттянуть экран, чтобы обновить
 const PTR_HOLD = 54;       // где экран держится, пока идёт обновление
 // Постраничная читалка листается своими жестами; «Лента» — обычная прокрутка, ей резинка положена
-const SKIP = 'input[type=range], textarea, .pg-stage, .rd-bar, .as-pill, .find-pill, .flow, .onboarding, [data-nobounce]';
+const SKIP = 'input[type=range], textarea, .pg-stage, .rd-bar, .as-pill, .find-pill, .back-pill, .rd-foot, .flow, .onboarding, [data-nobounce]';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 const bouncers = new WeakMap();  // прокручиваемый элемент (или document) → состояние

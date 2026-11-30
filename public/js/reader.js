@@ -1,7 +1,7 @@
-import { h, icon, sheet, debounce, haptic } from './ui.js';
+import { h, icon, sheet, debounce, haptic, toast } from './ui.js';
 import { mirrorPos, applyMirror } from './positions.js';
 import { pushProgress } from './cloud.js';
-import { t, nf } from './i18n.js';
+import { t, nf, lang, fmtDuration } from './i18n.js';
 import { bionicFragment, splitWords, mergeTokens, INVISIBLE, countWords } from './bionic.js';
 import { settings, setSetting, onSettings } from './settings.js';
 import { getDoc, getContent, putDoc } from './db.js';
@@ -9,7 +9,7 @@ import { openFlow } from './flow.js';
 import { appearanceSheet } from './appearance.js';
 import { createPager } from './pager.js';
 import { startSession, bookFinished } from './stats.js';
-import { searchBook, snippet, rangesIn, paraHas, MAX_HITS } from './booksearch.js';
+import { searchBook, snippet, rangesIn, paraHas, cleanPara, MAX_HITS } from './booksearch.js';
 
 /**
  * Читалка. Два режима: постраничный (сдвиг / перелистывание страницы, как в Apple Books)
@@ -47,7 +47,10 @@ export async function renderReader(root, id, ctx) {
       h('button', { class: 'icon-btn', 'aria-label': t('appearance'), onClick: () => appearanceSheet(ctx) }, icon('textsize'))),
     h('div', { class: 'progress' }, progressFill));
   const body = h('div', { class: 'rd-body' });
-  const foot = h('footer', { class: 'rd-foot' }, h('span', { class: 'rd-foot-ch' }), h('span', { class: 'rd-foot-page' }));
+  // Флажок закладки — в подвале: он виден и тогда, когда верхняя панель спрятана
+  const markBtn = h('button', { class: 'rd-mark', 'aria-pressed': 'false', 'aria-label': t('bookmarkAdd'), onClick: () => toggleMark() }, icon('bookmark', 18));
+  const footPage = h('span', { class: 'rd-foot-page' });
+  const foot = h('footer', { class: 'rd-foot' }, h('span', { class: 'rd-foot-ch' }), h('span', { class: 'rd-foot-right' }, markBtn, footPage));
   const dimmer = h('div', { class: 'rd-dimmer', 'aria-hidden': 'true' });
   // Панель автопрокрутки: скорость в словах в минуту, касание экрана ставит на паузу
   const asSpeed = h('span', { class: 'as-speed' });
@@ -79,7 +82,11 @@ export async function renderReader(root, id, ctx) {
     findCount,
     h('button', { class: 'as-btn find-next', 'aria-label': t('findNext'), onClick: () => stepFind(1) }, icon('back', 18)),
     h('button', { class: 'as-btn', 'aria-label': t('findClose'), onClick: () => endFind(false) }, icon('close', 18)));
-  const view = h('div', { class: 'reader-view' }, body, foot, bar, asPill, findPill, dimmer);
+  // «Вернуться»: после перехода по оглавлению, закладке или ползунку — одним нажатием туда, где читали
+  const backPill = h('div', { class: 'back-pill', hidden: true },
+    h('button', { class: 'back-go', onClick: () => goBack() }, icon('undo', 18), h('span', { text: t('backToPlace') })),
+    h('button', { class: 'as-btn', 'aria-label': t('dismiss'), onClick: () => hideBack() }, icon('close', 18)));
+  const view = h('div', { class: 'reader-view' }, body, foot, bar, asPill, findPill, backPill, dimmer);
   view.addEventListener('pointerdown', () => { if (!asPill.hidden) wake(); }, { passive: true });
   root.replaceChildren(view);
 
@@ -126,7 +133,8 @@ export async function renderReader(root, id, ctx) {
     const mins = Math.max(1, Math.ceil((doc.wordCount * (1 - doc.progress)) / settings.wpm));
     timeLeft.textContent = t('minLeft', { n: nf(mins) });
     foot.firstChild.textContent = chapters.length > 1 ? chapters[ch].title : '';
-    foot.lastChild.textContent = pageInfo ? t('pageOf', { a: pageInfo.page + 1, b: pageInfo.pages }) : Math.round(doc.progress * 100) + '%';
+    footPage.textContent = pageInfo ? t('pageOf', { a: pageInfo.page + 1, b: pageInfo.pages }) : Math.round(doc.progress * 100) + '%';
+    paintMark();
     countProgress();
     save();
     mirrorSoon();
@@ -152,6 +160,55 @@ export async function renderReader(root, id, ctx) {
   let lastQuery = '';
   let jumpedAt = 0;     // когда последний раз перешли по поиску или оглавлению
 
+  // Закладки лежат в самой книге (и попадают в резервную копию): [{ ch, p, at, text }]
+  const marks = () => (Array.isArray(doc.bookmarks) ? doc.bookmarks : (doc.bookmarks = []));
+  const pageRange = () => layout?.pageRange?.() || { ch: pos.ch, from: pos.p, to: pos.p };
+  const marksHere = () => { const r = pageRange(); return marks().filter((m) => m.ch === r.ch && m.p >= r.from && m.p <= r.to); };
+  function paintMark() {
+    const on = marksHere().length > 0;
+    markBtn.setAttribute('aria-pressed', String(on));
+    markBtn.setAttribute('aria-label', t(on ? 'bookmarkRemove' : 'bookmarkAdd'));
+  }
+  function toggleMark() {
+    const here = marksHere();
+    if (here.length) doc.bookmarks = marks().filter((m) => !here.includes(m));
+    else {
+      const r = pageRange();
+      marks().push({ ch: r.ch, p: r.from, at: Date.now(), text: cleanPara(chapters[r.ch]?.paras[r.from] || '').slice(0, 160) });
+      marks().sort((a, b) => a.ch - b.ch || a.p - b.p);
+      if (marks().length > 300) marks().length = 300;
+    }
+    haptic(10);
+    paintMark();
+    markBtn.classList.remove('pop'); void markBtn.offsetWidth; markBtn.classList.add('pop');
+    putDoc(doc).catch(() => {});
+    toast(t(here.length ? 'bookmarkRemoved' : 'bookmarkAdded'), 1300);
+  }
+
+  let backTo = null, backTimer = 0, backTurns = 0;
+  function hideBack() { backPill.hidden = true; backTo = null; clearTimeout(backTimer); }
+  function showBack(origin) {
+    if (find) return; // у поиска своя кнопка возврата
+    if (!backTo) backTo = origin;
+    backTurns = 0;
+    backPill.hidden = false;
+    clearTimeout(backTimer);
+    backTimer = setTimeout(hideBack, 20000);
+  }
+  function goBack() {
+    const o = backTo;
+    hideBack();
+    if (o) { skipDelta = true; jumpedAt = Date.now(); layout.jumpTo(o.ch, o.p); }
+  }
+  /** Переход в другое место книги с возможностью вернуться */
+  function jumpWithBack(ch, p) {
+    const origin = { ...pos };
+    skipDelta = true;
+    jumpedAt = Date.now();
+    layout.jumpTo(ch, p);
+    if (origin.ch !== ch || Math.abs(origin.p - p) > 2) showBack(origin);
+  }
+
   // ----- Режимы -----
   let layout = null;
   function mountLayout() {
@@ -163,7 +220,7 @@ export async function renderReader(root, id, ctx) {
     const onRendered = () => paintFind();
     layout = settings.pageTurn === 'scroll'
       ? createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, onAuto, onRendered })
-      : createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, mode: () => settings.pageTurn, onTurned: () => session.page(), onRendered });
+      : createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, mode: () => settings.pageTurn, onTurned: () => { session.page(); if (backTo && ++backTurns >= 3) hideBack(); }, onRendered });
   }
   mountLayout();
 
@@ -229,6 +286,7 @@ export async function renderReader(root, id, ctx) {
     const hit = find.hits[find.idx];
     skipDelta = true; // переход по результатам поиска — не «прочитанные слова»
     jumpedAt = Date.now();
+    hideBack();
     layout.autoscroll?.stop();
     view.classList.remove('immersive');
     layout.revealAt(hit.ch, hit.p, (el) => rangesIn(el, find.q)[hit.n] || null);
@@ -256,7 +314,8 @@ export async function renderReader(root, id, ctx) {
     if (back && origin) { skipDelta = true; jumpedAt = Date.now(); layout.jumpTo(origin.ch, origin.p); }
   }
 
-  /** Лист «Поиск и оглавление»: строка поиска сверху, под ней главы или найденные места */
+  let chapterWords = null;
+  /** Лист «Поиск и оглавление»: строка поиска, ползунок по книге, главы и закладки или найденные места */
   function showContents({ focus = false } = {}) {
     const input = h('input', { type: 'search', placeholder: t('searchBookPh'), 'aria-label': t('searchBook'), enterkeyhint: 'search', autocapitalize: 'none', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false' });
     input.value = find ? lastQuery : '';
@@ -268,16 +327,56 @@ export async function renderReader(root, id, ctx) {
       s.close();
       goHit(i);
     };
+    const go = (ch, p) => { s.close(); endFind(false); jumpWithBack(ch, p); };
+    const pctOf = (ch, p) => (total > 1 ? Math.round((((offsets[ch] || 0) + p) / (total - 1)) * 100) : 0);
+    // Сколько читать каждую главу — по числу слов и скорости из настроек (считается при первом открытии листа)
+    chapterWords ||= chapters.map((c) => c.paras.reduce((n, para) => n + countWords(para), 0));
     const chapterList = () => h('div', { class: 'chapter-list' }, chapters.map((c, i) =>
-      h('button', { class: 'chapter-item' + (i === pos.ch ? ' current' : ''), onClick: () => { s.close(); endFind(false); jumpedAt = Date.now(); layout.jumpTo(i, 0); } },
-        h('span', { class: 'chapter-num', text: String(i + 1) }), h('span', { text: c.title || String(i + 1) }))));
+      h('button', { class: 'chapter-item' + (i === pos.ch ? ' current' : '') + (i < pos.ch ? ' done' : ''), onClick: () => go(i, 0) },
+        h('span', { class: 'chapter-num', text: String(i + 1) }), h('span', { class: 'chapter-name', text: c.title || String(i + 1) }),
+        h('small', { class: 'chapter-time', text: fmtDuration(Math.max(60000, (chapterWords[i] / Math.max(60, settings.wpm)) * 60000)) }))));
+    const marksList = () => (marks().length
+      ? h('div', { class: 'bs-list' }, marks().map((m) => {
+        const row = h('div', { class: 'bs-mark' },
+          h('button', { class: 'bs-hit', onClick: () => go(m.ch, m.p) },
+            h('span', { class: 'bs-text', text: m.text || '…' }),
+            h('small', { class: 'muted', text: [chapters.length > 1 ? chapters[m.ch]?.title : '', pctOf(m.ch, m.p) + '%', new Date(m.at).toLocaleDateString(lang, { day: 'numeric', month: 'short' })].filter(Boolean).join(' · ') })),
+          h('button', { class: 'icon-btn', 'aria-label': t('bookmarkRemove'), onClick: () => {
+            doc.bookmarks = marks().filter((x) => x !== m);
+            putDoc(doc).catch(() => {});
+            paintMark(); row.remove(); paintTabs();
+            if (!marks().length) paint();
+          } }, icon('close', 18)));
+        return row;
+      }))
+      : h('p', { class: 'muted center bs-hint', text: t('bookmarksEmpty') }));
+
+    // Ползунок «Перейти»: по всей книге, с подписью «42% · название главы»
+    const seek = h('input', { type: 'range', min: 0, max: Math.max(1, total - 1), step: 1, value: (offsets[pos.ch] || 0) + pos.p, 'aria-label': t('goTo') });
+    const seekLabel = h('span', { class: 'bs-seek-label' });
+    const locate = (gi) => { let ch = 0; while (ch < chapters.length - 1 && offsets[ch + 1] <= gi) ch++; return { ch, p: gi - offsets[ch] }; };
+    const paintSeek = () => { const { ch, p } = locate(Number(seek.value)); seekLabel.textContent = pctOf(ch, p) + '%' + (chapters.length > 1 && chapters[ch].title ? ' · ' + chapters[ch].title : ''); };
+    seek.addEventListener('input', paintSeek);
+    seek.addEventListener('change', () => { const { ch, p } = locate(Number(seek.value)); go(ch, p); });
+    const seekRow = h('label', { class: 'bs-seek', hidden: total < 3 }, h('span', { class: 'bs-seek-head' }, h('strong', { text: t('goTo') }), seekLabel), seek);
+    paintSeek();
+
+    let tab = chapters.length > 1 ? 'chapters' : 'marks';
+    const tabs = h('div', { class: 'segmented', role: 'radiogroup', hidden: chapters.length < 2 });
+    const paintTabs = () => tabs.replaceChildren(...[['chapters', t('chapters')], ['marks', t('bookmarks') + (marks().length ? ' · ' + marks().length : '')]].map(([k, label]) =>
+      h('button', { role: 'radio', 'aria-checked': String(tab === k), onClick: () => { if (tab !== k) { tab = k; paintTabs(); paint(); } } }, label)));
+    paintTabs();
+
     const title = h('h3', { class: 'sheet-title' });
     function paint() {
       lastQuery = input.value;
       res = searchBook(chapters, input.value);
       title.textContent = t(res || chapters.length < 2 ? 'searchBook' : 'chapters');
+      seekRow.hidden = !!res || total < 3;
+      tabs.hidden = !!res || chapters.length < 2;
+      box.classList.toggle('browse', !res);
       if (!res) {
-        out.replaceChildren(chapters.length > 1 ? chapterList() : h('p', { class: 'muted center bs-hint', text: t('searchBookHint') }));
+        out.replaceChildren(tab === 'chapters' ? chapterList() : chapters.length > 1 || marks().length ? marksList() : h('p', { class: 'muted center bs-hint', text: t('searchBookHint') + ' ' + t('bookmarksEmpty') }));
         requestAnimationFrame(() => out.querySelector('.current')?.scrollIntoView({ block: 'center' }));
         return;
       }
@@ -308,14 +407,38 @@ export async function renderReader(root, id, ctx) {
       const next = res.hits.findIndex((x) => x.ch > pos.ch || (x.ch === pos.ch && x.p >= pos.p));
       pick(next < 0 ? 0 : next);
     });
-    const s = sheet(h('div', { class: 'bs' },
-      title, h('label', { class: 'search' }, icon('search', 18), input), out), { tall: true, label: t('searchBook') });
+    const box = h('div', { class: 'bs' }, title, h('label', { class: 'search' }, icon('search', 18), input), seekRow, tabs, out);
+    const s = sheet(box, { tall: true, label: t('searchBook') });
     paint();
     // Фокус — сразу, внутри нажатия: иначе на iPhone не откроется клавиатура
     if (focus) input.focus();
   }
 
+  // ----- Экран не гаснет, пока читают -----
+  // Держим экран включённым, если за последние 5 минут листали или касались экрана, а также во время
+  // автопрокрутки и Flow. Оставили телефон с открытой книгой — через 5 минут он погаснет как обычно.
+  let screenLock = null, wakeBusy = false, lastActive = Date.now();
+  const wantWake = () => document.visibilityState === 'visible' && (!!layout?.autoscroll?.running || !!flowCtl || Date.now() - lastActive < 5 * 60000);
+  async function syncWake() {
+    if (!('wakeLock' in navigator) || wakeBusy) return;
+    if (!wantWake()) { if (screenLock) { screenLock.release().catch(() => {}); screenLock = null; } return; }
+    if (screenLock) return;
+    wakeBusy = true;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      lock.addEventListener('release', () => { if (screenLock === lock) screenLock = null; });
+      screenLock = lock;
+    } catch {}
+    wakeBusy = false;
+  }
+  const active = () => { lastActive = Date.now(); if (!screenLock) syncWake(); };
+  view.addEventListener('pointerdown', active, { passive: true });
+  document.addEventListener('visibilitychange', syncWake);
+  const wakeTimer = setInterval(syncWake, 30000);
+  syncWake();
+
   const onKey = (e) => {
+    active();
     if (document.querySelector('dialog[open]') || document.querySelector('.flow')) return;
     // Ctrl/⌘+F — поиск по книге вместо поиска браузера (он не видит текст за пределами страницы)
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); showContents({ focus: true }); return; }
@@ -330,6 +453,9 @@ export async function renderReader(root, id, ctx) {
     // Ушли из книги (жест «назад», ссылка) при открытом Flow — закрываем его и сохраняем место
     if (flowCtl) { try { flowCtl.close(); } catch {} }
     session.stop();
+    clearInterval(wakeTimer); clearTimeout(backTimer);
+    document.removeEventListener('visibilitychange', syncWake);
+    screenLock?.release().catch(() => {}); screenLock = null;
     find = null; paintFind();
     off(); layout?.destroy();
     clearTimeout(idleT);
@@ -530,6 +656,16 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
     jumpTo,
     revealAt,
     paras: () => [...article.querySelectorAll('p[data-p]')].map((el) => [el, Number(el.dataset.ch), Number(el.dataset.p)]),
+    /** Абзацы в верхней части экрана (там, где читают) */
+    pageRange() {
+      let from = Infinity, to = -1;
+      for (const el of visible) {
+        if (!el.isConnected || Number(el.dataset.ch) !== topCh) continue;
+        const p = Number(el.dataset.p);
+        from = Math.min(from, p); to = Math.max(to, p);
+      }
+      return to < 0 ? null : { ch: topCh, from, to };
+    },
     relayout() {
       // Перерисовка с сохранением абзаца
       const top = [...visible].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];

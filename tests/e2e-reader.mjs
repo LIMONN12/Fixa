@@ -1,0 +1,268 @@
+// Сквозные тесты читалки: закладки, ползунок по книге, «вернуться», время глав, экран не гаснет.
+// node tests/e2e-reader.mjs
+import { createRequire } from 'node:module';
+import { mkdir, writeFile, mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startServer } from './devserver.mjs';
+
+const require = createRequire(import.meta.url);
+let playwright;
+try { playwright = require('playwright'); } catch { playwright = require('/opt/npm-tools/node_modules/playwright'); }
+
+const SHOTS = new URL('./screenshots/', import.meta.url).pathname;
+await mkdir(SHOTS, { recursive: true });
+
+const results = [];
+let failed = 0;
+async function step(name, fn) {
+  try { await fn(); results.push(['✔', name]); }
+  catch (e) {
+    failed++;
+    results.push(['✘', name + ' — ' + (e.message || e).split('\n')[0]]);
+    await page.screenshot({ path: SHOTS + 'fail-reader' + results.length + '.png' }).catch(() => {});
+  }
+}
+const assert = (c, m) => { if (!c) throw new Error(m || 'assertion failed'); };
+
+const paras = (n, tag) => Array.from({ length: n }, (_, i) => `<p>${tag}, абзац ${i + 1}. Обычный текст книги, чтобы страниц было много и было что листать вперёд и назад.</p>`).join('');
+const fb2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><author><first-name>Тест</first-name><last-name>Автор</last-name></author><book-title>Книга с закладками</book-title><lang>ru</lang></title-info></description>
+<body>
+<section><title><p>Глава первая</p></title>${paras(40, 'Первая')}</section>
+<section><title><p>Глава вторая</p></title>${paras(40, 'Вторая')}</section>
+<section><title><p>Глава третья</p></title>${paras(40, 'Третья')}</section>
+<section><title><p>Глава четвёртая</p></title>${paras(40, 'Четвёртая')}</section>
+</body></FictionBook>`;
+const dir = await mkdtemp(join(tmpdir(), 'fixa-reader-'));
+const bookFile = join(dir, 'marks.fb2');
+await writeFile(bookFile, fb2);
+
+const { server, url } = await startServer();
+const browser = await playwright.chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'ru-RU', hasTouch: true, isMobile: true });
+const page = await ctx.newPage();
+const errors = [];
+page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+await page.addInitScript(() => {
+  window.__fixaNoVT = true;
+  window.__csp = [];
+  document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
+  if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
+  if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
+  // Подменяем «не гасить экран»: считаем запросы и снятия
+  window.__wake = { asked: 0, released: 0 };
+  const fake = { request: async () => { window.__wake.asked++; const lock = new EventTarget(); lock.release = async () => { window.__wake.released++; lock.dispatchEvent(new Event('release')); }; return lock; } };
+  try { Object.defineProperty(navigator, 'wakeLock', { value: fake, configurable: true }); } catch {}
+});
+
+const shot = (n) => page.screenshot({ path: SHOTS + n + '.png' });
+const closeSheets = async () => { for (let i = 0; i < 4 && await page.locator('dialog[open]').count(); i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); } };
+const footPage = async () => Number(/(\d+)\s+из/.exec((await page.textContent('.rd-foot-page')) || '')?.[1] || 0);
+const chapter = async () => (await page.textContent('.rd-foot-ch')).trim();
+const marked = () => page.getAttribute('.rd-mark', 'aria-pressed').then((v) => v === 'true');
+const turn = async (dir = 1) => {
+  const box = await page.locator('.pg-stage').boundingBox();
+  await page.mouse.click(box.x + box.width * (dir > 0 ? 0.9 : 0.1), box.y + box.height * 0.5);
+  await page.waitForTimeout(650);
+};
+const openContents = async () => { await page.click('.rd-bar [aria-label="Главы"]'); await page.waitForSelector('dialog .bs'); };
+
+await step('Экран не гаснет: при открытии книги читалка просит не выключать экран', async () => {
+  await page.goto(url + '/#/');
+  await page.locator('.fab').click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('.menu-item').first().click()]);
+  await chooser.setFiles(bookFile);
+  await page.waitForSelector('.pg-pages p[data-p]', { timeout: 10000 });
+  await page.waitForTimeout(500);
+  const w = await page.evaluate(() => window.__wake);
+  assert(w.asked === 1 && w.released === 0, 'запрос: ' + JSON.stringify(w));
+});
+
+await step('Закладка: флажок внизу страницы ставит и снимает, состояние следует за страницей', async () => {
+  await turn(1); await turn(1);
+  assert(await footPage() === 3 && !(await marked()), 'страница 3, закладки нет');
+  await page.click('.rd-mark');
+  await page.locator('.toast', { hasText: 'Закладка добавлена' }).waitFor();
+  assert(await marked(), 'флажок закрашен');
+  await page.waitForTimeout(300);
+  await shot('reader-01-bookmark');
+  await turn(1);
+  assert(!(await marked()), 'на следующей странице флажок пустой');
+  await turn(-1);
+  assert(await marked(), 'вернулись — флажок снова закрашен');
+  // Флажок не листает страницу и не прячет панель
+  assert(await footPage() === 3 && await page.locator('.rd-bar').isVisible(), 'страница на месте');
+});
+
+await step('Закладка сохраняется в книге: после перезапуска она на месте', async () => {
+  await page.waitForTimeout(700);
+  await page.reload();
+  await page.waitForSelector('.pg-pages p[data-p]', { timeout: 10000 });
+  await page.waitForTimeout(600);
+  assert(await footPage() === 3 && await marked(), 'после перезапуска: стр. ' + await footPage());
+});
+
+await step('Оглавление: время чтения глав, вкладка «Закладки», ползунок по книге', async () => {
+  await openContents();
+  const times = await page.locator('dialog .chapter-time').allTextContents();
+  assert(times.length === 4 && times.every((x) => /\d+\s*(мин|ч)/.test(x)), 'время глав: ' + times.join(' | '));
+  assert((await page.textContent('dialog .chapter-item.current')).includes('Глава первая'), 'текущая глава отмечена');
+  const tabs = await page.locator('dialog .bs .segmented button').allTextContents();
+  assert(tabs.join('|') === 'Главы|Закладки · 1', 'вкладки: ' + tabs.join('|'));
+  assert((await page.textContent('dialog .bs-seek-label')).includes('Глава первая'), 'подпись ползунка: ' + await page.textContent('dialog .bs-seek-label'));
+  await page.waitForTimeout(250);
+  await shot('reader-02-contents');
+  await page.locator('dialog .bs .segmented button', { hasText: 'Закладки' }).click();
+  await page.waitForSelector('dialog .bs-mark');
+  const row = await page.textContent('dialog .bs-mark');
+  assert(row.includes('Первая, абзац') && row.includes('Глава первая') && row.includes('%'), 'строка закладки: ' + row);
+  await page.waitForTimeout(250);
+  await shot('reader-03-bookmarks');
+});
+
+await step('Переход по оглавлению и «Вернуться» — туда, где читали', async () => {
+  await page.locator('dialog .bs .segmented button', { hasText: 'Главы' }).click();
+  await page.locator('dialog .chapter-item', { hasText: 'Глава третья' }).click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.waitForTimeout(300);
+  assert(await chapter() === 'Глава третья' && await footPage() === 1, 'третья глава');
+  assert(await page.locator('.back-pill').isVisible(), 'кнопка «Вернуться» видна');
+  await shot('reader-04-back');
+  await page.click('.back-pill .back-go');
+  await page.waitForTimeout(300);
+  assert(await chapter() === 'Глава первая' && await footPage() === 3 && await marked(), 'вернулись на страницу с закладкой');
+  assert(await page.locator('.back-pill').isHidden(), 'кнопка спряталась');
+});
+
+await step('Вторая закладка, переход по закладке; «Вернуться» сам уходит после трёх страниц', async () => {
+  await openContents();
+  await page.locator('dialog .chapter-item', { hasText: 'Глава третья' }).click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.waitForTimeout(300);
+  await page.click('.back-pill [aria-label="Скрыть"]');
+  await turn(1);
+  await page.click('.rd-mark');
+  await page.waitForTimeout(200);
+  await openContents();
+  assert((await page.locator('dialog .bs .segmented button').allTextContents())[1] === 'Закладки · 2', 'две закладки');
+  await page.locator('dialog .bs .segmented button', { hasText: 'Закладки' }).click();
+  const rows = await page.locator('dialog .bs-mark .bs-hit small').allTextContents();
+  assert(rows[0].startsWith('Глава первая') && rows[1].startsWith('Глава третья'), 'по порядку книги: ' + rows.join(' | '));
+  await page.locator('dialog .bs-mark .bs-hit').first().click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.waitForTimeout(300);
+  assert(await chapter() === 'Глава первая' && await marked(), 'открыта страница с первой закладкой');
+  assert(await page.locator('.back-pill').isVisible(), '«Вернуться» видна');
+  await turn(1); await turn(1);
+  assert(await page.locator('.back-pill').isVisible(), 'после двух страниц ещё видна');
+  await turn(1);
+  assert(await page.locator('.back-pill').isHidden(), 'после трёх — ушла');
+});
+
+await step('Удаление закладки из списка', async () => {
+  await openContents();
+  await page.locator('dialog .bs .segmented button', { hasText: 'Закладки' }).click();
+  await page.locator('dialog .bs-mark').first().locator('.icon-btn').click();
+  await page.waitForFunction(() => document.querySelectorAll('dialog .bs-mark').length === 1);
+  assert((await page.locator('dialog .bs .segmented button').allTextContents())[1] === 'Закладки · 1', 'счётчик на вкладке');
+  await closeSheets();
+  await turn(-1); await turn(-1); await turn(-1);
+  assert(await footPage() === 3 && !(await marked()), 'на той странице закладки больше нет');
+});
+
+await step('Ползунок «Перейти»: подпись меняется, отпустили — перешли, можно вернуться', async () => {
+  await openContents();
+  const info = await page.evaluate(() => {
+    const el = document.querySelector('dialog .bs-seek input');
+    el.value = String(Math.round(Number(el.max) * 0.6));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    return { label: document.querySelector('dialog .bs-seek-label').textContent, max: Number(el.max) };
+  });
+  assert(/^60% · Глава третья/.test(info.label) && info.max === 159, 'подпись: ' + JSON.stringify(info));
+  await page.evaluate(() => document.querySelector('dialog .bs-seek input').dispatchEvent(new Event('change', { bubbles: true })));
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.waitForTimeout(300);
+  assert(await chapter() === 'Глава третья', 'перешли: ' + await chapter());
+  assert(await page.locator('.back-pill').isVisible(), '«Вернуться» видна');
+  await page.click('.back-pill .back-go');
+  await page.waitForTimeout(300);
+  assert(await chapter() === 'Глава первая' && await footPage() === 3, 'вернулись');
+});
+
+await step('Режим «Лента»: закладка ставится на видимое место', async () => {
+  await page.click('[aria-label="Оформление"]');
+  await page.waitForSelector('.appearance');
+  await page.locator('.appearance button', { hasText: 'Лента' }).first().click();
+  await page.waitForTimeout(400);
+  await closeSheets();
+  await page.waitForSelector('.reader .rd-text p[data-p]');
+  await page.waitForTimeout(400);
+  assert(!(await marked()), 'пока без закладки');
+  await page.click('.rd-mark');
+  await page.waitForTimeout(250);
+  assert(await marked(), 'закладка стоит');
+  await page.evaluate(() => { document.querySelector('.reader').scrollTop += 3000; });
+  await page.waitForTimeout(500);
+  assert(!(await marked()), 'далеко от закладки флажок пустой');
+  await page.click('.rd-bar [aria-label="Главы"]');
+  await page.locator('dialog .bs .segmented button', { hasText: 'Закладки' }).click();
+  await page.locator('dialog .bs-mark .bs-hit').first().click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.waitForTimeout(700);
+  assert(await marked(), 'перешли к закладке — флажок закрашен');
+  await page.click('[aria-label="Оформление"]');
+  await page.locator('.appearance button', { hasText: 'Сдвиг' }).first().click();
+  await page.waitForTimeout(300);
+  await closeSheets();
+});
+
+await step('Экран 360 px: подвал с флажком и номером страницы помещается, лист не шире экрана', async () => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.waitForTimeout(500);
+  const f = await page.evaluate(() => {
+    const m = document.querySelector('.rd-mark').getBoundingClientRect(), p = document.querySelector('.rd-foot-page').getBoundingClientRect();
+    return { markIn: m.left >= 0 && m.right <= innerWidth && m.bottom <= innerHeight, pageIn: p.right <= innerWidth && p.width > 20, size: Math.round(m.width) };
+  });
+  assert(f.markIn && f.pageIn && f.size >= 36, 'подвал: ' + JSON.stringify(f));
+  await openContents();
+  assert(await page.evaluate(() => { const p = document.querySelector('dialog .sheet-panel'); return p.scrollWidth <= p.clientWidth + 1; }), 'лист шире экрана');
+  await closeSheets();
+});
+
+await step('Книга из одной главы: поиск, ползунок и закладки без вкладок', async () => {
+  await page.goto(url + '/#/');
+  await page.locator('.fab').click();
+  await page.locator('.menu-item').nth(1).click();
+  await page.fill('dialog textarea', Array.from({ length: 30 }, (_, i) => `Абзац ${i + 1}. Короткий текст без глав для проверки листа поиска.`).join('\n\n'));
+  await page.fill('dialog .compose input', 'Без глав');
+  await page.click('dialog .btn.primary');
+  await page.waitForSelector('.pg-pages p[data-p]', { timeout: 10000 });
+  await page.click('.rd-mark');
+  await page.waitForTimeout(200);
+  await page.click('.rd-search-btn');
+  await page.waitForSelector('dialog .bs');
+  assert(await page.locator('dialog .bs .segmented').isHidden(), 'вкладок нет');
+  assert(await page.locator('dialog .bs-seek').isVisible() && await page.locator('dialog .bs-mark').count() === 1, 'ползунок и закладка на месте');
+  await closeSheets();
+});
+
+await step('Вышли из книги — экран снова может гаснуть', async () => {
+  await page.click('.rd-bar [aria-label="Назад"]');
+  await page.waitForSelector('.library .lib-main');
+  const w = await page.evaluate(() => window.__wake);
+  assert(w.released >= 1 && w.asked - w.released === 0, 'все блокировки сняты: ' + JSON.stringify(w));
+});
+
+await step('Нет ошибок в консоли и нарушений CSP', async () => {
+  const csp = await page.evaluate(() => window.__csp);
+  assert(csp.length === 0, 'CSP: ' + csp.join('; '));
+  assert(errors.length === 0, 'console: ' + errors.slice(0, 3).join(' | '));
+});
+
+await browser.close();
+server.close();
+console.log('\n' + results.map((r) => r.join(' ')).join('\n'));
+console.log(`\n${results.length - failed}/${results.length} passed`);
+process.exit(failed ? 1 : 0);
