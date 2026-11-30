@@ -117,11 +117,18 @@ export async function checkCapacity(c, add) {
 
 /** Начало распакованного gzip: сервер хранит только наши форматы, а не произвольные файлы */
 export async function gzipStart(data, n = 48) {
-  const ds = new DecompressionStream('gzip');
-  const w = ds.writable.getWriter();
-  w.write(data.subarray(0, Math.min(data.length, 512))).catch(() => {}); // мало байт — без риска «бомбы»
-  w.close().catch(() => {});
-  const r = ds.readable.getReader();
+  // Сжатые байты подаются кусками по 4 КБ только по запросу распаковщика, а читаем мы лишь первые n символов
+  // и сразу останавливаемся: файл целиком не распаковывается (нет риска «бомбы»), а поток не обрывается
+  // посередине — на Cloudflare оборванный gzip даёт ошибку раньше, чем отдаёт уже распакованное начало.
+  let off = 0;
+  const src = new ReadableStream({
+    pull(c) {
+      if (off >= data.length) { c.close(); return; }
+      c.enqueue(data.slice(off, off + 4096));
+      off += 4096;
+    },
+  }, { highWaterMark: 0 });
+  const r = src.pipeThrough(new DecompressionStream('gzip')).getReader();
   const td = new TextDecoder();
   let s = '';
   try {
@@ -132,7 +139,7 @@ export async function gzipStart(data, n = 48) {
     }
   } catch {}
   r.cancel().catch(() => {});
-  return s;
+  return s.slice(0, Math.max(n, 256));
 }
 export const isGzip = (d) => d.length >= 20 && d[0] === 0x1f && d[1] === 0x8b;
 
