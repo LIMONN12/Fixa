@@ -302,6 +302,9 @@ function alertSheet(title, text) {
   const s = sheet(h('div', { class: 'alert' }, h('h3', { class: 'sheet-title', text: title }), h('p', { text }), h('button', { class: 'btn primary', onClick: () => s.close() }, t('ok'))));
 }
 
+// Юридические страницы есть на en/ru/uk: /legal/privacy.html, /legal/privacy.ru.html …
+const legalUrl = (url) => (lang === 'ru' || lang === 'uk' ? url.replace(/\.html$/, `.${lang}.html`) : url);
+
 // ---------------- Настройки ----------------
 function settingsSheet() {
   const langSel = h('select', { class: 'input', 'aria-label': t('language'), onChange: (e) => { setLang(e.target.value); s.close(); route(); } },
@@ -327,8 +330,8 @@ function settingsSheet() {
       h('label', { class: 'group-row' }, h('span', { text: t('language') }), langSel)),
     h('section', { class: 'group' },
       h('a', { class: 'group-row', href: 'mailto:' + CONFIG.supportEmail }, t('contact')),
-      h('a', { class: 'group-row', href: CONFIG.privacyUrl, target: '_blank', rel: 'noopener' }, t('privacy')),
-      h('a', { class: 'group-row', href: CONFIG.termsUrl, target: '_blank', rel: 'noopener' }, t('terms'))),
+      h('a', { class: 'group-row', href: legalUrl(CONFIG.privacyUrl), target: '_blank', rel: 'noopener' }, t('privacy')),
+      h('a', { class: 'group-row', href: legalUrl(CONFIG.termsUrl), target: '_blank', rel: 'noopener' }, t('terms'))),
     h('p', { class: 'muted small center', text: 'Fixa · v' + CONFIG.version + ' · ' + t('freeForever') }));
 
   const s = sheet(body, { tall: true, onClose: () => { if (location.hash.startsWith('#/settings')) history.replaceState(null, '', '#/'); } });

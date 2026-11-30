@@ -1,3 +1,4 @@
 body{max-width:720px;margin:0 auto;padding:32px 20px 80px;font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1a1a1d;background:#fff}
 @media (prefers-color-scheme:dark){body{background:#111114;color:#e8e8ec}}
 h1{font-size:30px;line-height:1.2}h2{font-size:20px;margin-top:32px}a{color:#ff614a}.muted{opacity:.65}
+ul{padding-left:22px}li{margin:4px 0}
