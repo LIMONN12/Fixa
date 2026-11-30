@@ -221,6 +221,25 @@ async function listBooksFresh(c) {
   return out(c, res);
 }
 
+/**
+ * «Приложение открыто»: раз в сутки с каждого устройства. Хранится только хэш адреса за день
+ * (уникальные посетители) и обезличенные счётчики: новое устройство, установлено ли приложение,
+ * тип устройства и язык интерфейса — без связи с профилем.
+ */
+const HELLO_OS = ['ios', 'android', 'desktop'], HELLO_LANG = ['ru', 'uk', 'en'];
+async function hello(c) {
+  const b = await readBody(c, 512);
+  // Сам адрес уже учтён в обработчике запросов (visit); счётчики — не чаще 5 раз в сутки с адреса
+  if (await limit(c, 'hi:' + c.ip, 5, DAY, true)) {
+    bump(c.db, 'hello');
+    if (b.first === true) bump(c.db, 'new');
+    if (b.app === true) bump(c.db, 'app');
+    if (HELLO_OS.includes(b.os)) bump(c.db, 'os_' + b.os);
+    if (HELLO_LANG.includes(b.lang)) bump(c.db, 'lg_' + b.lang);
+  }
+  return out(c, { ok: true });
+}
+
 /** Случайная книга из каталога */
 async function randomBook(c) {
   await limit(c, 'rnd:' + c.ip, 120, 3600);
@@ -547,6 +566,7 @@ const ROUTES = [
   ['GET', /^\/api\/users\/([A-Za-z0-9_]{3,20})$/, getUser],
   ['GET', /^\/api\/books$/, listBooks],
   ['GET', /^\/api\/books\/random$/, randomBook],
+  ['POST', /^\/api\/hello$/, hello],
   ['POST', /^\/api\/books$/, uploadBook],
   ['GET', new RegExp(`^/api/books/${ID}$`), getBook],
   ['PATCH', new RegExp(`^/api/books/${ID}$`), patchBook],
@@ -600,7 +620,7 @@ export async function guardFetch(request, env) {
 }
 
 // В режиме «только чтение» остаются вход/выход и панель модератора
-const READONLY_OK = /^\/api\/(auth|admin)\//;
+const READONLY_OK = /^\/api\/(auth\/|admin\/|hello$)/;
 const limitLogged = new Map();
 
 export async function handlePortal(request, env, ctx) {

@@ -45,19 +45,25 @@ async function overview(c) {
     q('SELECT COUNT(*) AS total FROM sessions WHERE expires > ?1', t),
     q('SELECT COALESCE(SUM(size), 0) AS bytes FROM transfers'),
     q('SELECT day, k, n FROM daily WHERE day >= ?1', from),
-    q('SELECT COUNT(*) AS n FROM visits WHERE day = ?1', today),
+    q('SELECT COALESCE(SUM(day = ?1), 0) AS d1, COUNT(DISTINCT CASE WHEN day > ?1 - 7 THEN ip END) AS d7, COUNT(DISTINCT ip) AS d30, (SELECT COUNT(*) FROM visits v WHERE v.day = ?1 - 1) AS prev FROM visits WHERE day > ?1 - 30', today),
     q(`SELECT ${BOOK_COLS} FROM books b JOIN users u ON u.id = b.owner WHERE b.visibility = 'public' ORDER BY b.downloads DESC, b.likes DESC LIMIT 5`),
     q('SELECT id, handle, name, avatar, color, storage FROM users WHERE storage > 0 ORDER BY storage DESC LIMIT 5'),
     q('SELECT COUNT(*) AS n FROM blocks WHERE expires > ?1', t),
   ])).map((r) => r.results);
   // Ряды по дням за две недели: посетители портала, регистрации, публикации, комментарии, скачивания, запросы, отказы по лимитам
-  const KEYS = ['uv', 'reg', 'pub', 'cmt', 'dl', 'req', 'rl', 'err'];
+  const KEYS = ['uv', 'reg', 'pub', 'cmt', 'dl', 'req', 'rl', 'err', 'new'];
   const series = Array.from({ length: 14 }, (_, i) => ({ day: from + i, ...Object.fromEntries(KEYS.map((k) => [k, 0])) }));
   for (const r of daily) { const row = series[r.day - from]; if (row && KEYS.includes(r.k)) row[r.k] += r.n; }
-  series[13].uv += visitors[0]?.n || 0;
+  // Уникальные посетители — по хэшам адресов за 31 день; старше — из сводки по дням
+  const uvDays = (await c.db.prepare('SELECT day, COUNT(*) AS n FROM visits WHERE day >= ?1 GROUP BY day').bind(from).all()).results;
+  for (const r of uvDays) { const row = series[r.day - from]; if (row) row.uv = r.n; }
+  // Чем пользуются за 30 дней: доли по дням использования (одно устройство в один день — один раз)
+  const mix = Object.fromEntries((await c.db.prepare("SELECT k, SUM(n) AS n FROM daily WHERE day > ?1 - 30 AND (k = 'hello' OR k = 'app' OR k = 'new' OR k LIKE 'os\\_%' ESCAPE '\\' OR k LIKE 'lg\\_%' ESCAPE '\\') GROUP BY k").bind(today).all()).results.map((r) => [r.k, r.n]));
   const used = (books[0]?.bytes || 0) + (transfers[0]?.bytes || 0);
   return out(c, {
     users: users[0], books: books[0], comments: comments[0], sessions: sessions[0]?.total || 0, blocks: blocks[0]?.n || 0,
+    people: { today: visitors[0]?.d1 || 0, yesterday: visitors[0]?.prev || 0, week: visitors[0]?.d7 || 0, month: visitors[0]?.d30 || 0 },
+    mix,
     queue: (books[0]?.reported || 0) + (books[0]?.hidden || 0) + (books[0]?.pending || 0) + (comments[0]?.flagged || 0),
     storage: { used, cap: storageCap(c.env), quota: quota(c.env, c.site) },
     series,

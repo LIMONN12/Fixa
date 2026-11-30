@@ -11,7 +11,7 @@ import { goalCard, statsSheet } from './statsui.js';
 import { confetti, badgeToast } from './celebrate.js';
 import { CONFIG } from './config.js';
 import { renderPortal, renderUser, renderMe, publishSheet } from './portal.js';
-import { cachedMe, refreshMe, onAuth } from './api.js';
+import { api, cachedMe, refreshMe, onAuth } from './api.js';
 import { avatarEl } from './auth.js';
 import { scheduleSync, pushStats } from './cloud.js';
 import { backupSheet, trashSheet, purgeTrash } from './backup.js';
@@ -187,6 +187,19 @@ function docActions(d) {
       route({ silent: true });
       toastAction(t('movedToTrash'), t('undo'), async () => { delete d.deletedAt; await putDoc(d); route({ silent: true }); });
     } }, icon('trash'), t('delete'))));
+}
+
+// ---------------- Счётчик посетителей ----------------
+// Раз в сутки (по UTC) приложение сообщает серверу, что его открыли: без профиля и без данных об устройстве,
+// кроме типа (iPhone / Android / компьютер), языка и того, установлено ли приложение.
+function hello() {
+  const day = new Date().toISOString().slice(0, 10);
+  let last = null;
+  try { last = localStorage.getItem('fixa.hello'); } catch {}
+  if (last === day || !navigator.onLine) return;
+  try { localStorage.setItem('fixa.hello', day); } catch {}
+  const body = { first: !last && !settings.onboarded, app: isStandalone(), os: IS_IOS ? 'ios' : IS_ANDROID ? 'android' : 'desktop', lang };
+  api('/api/hello', { method: 'POST', body, keepalive: true }).catch(() => { try { localStorage.setItem('fixa.hello', last || ''); } catch {} });
 }
 
 // ---------------- Нижняя панель вкладок ----------------
@@ -587,6 +600,8 @@ window.addEventListener('offline', () => toast(t('offline')));
     } catch {}
   }
   initBounce();
+  hello();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') hello(); });
   // Касание заголовка экрана — плавно наверх (как касание строки состояния на iPhone)
   document.addEventListener('click', (e) => {
     if (e.target.closest?.('.lib-bar h1') && !e.target.closest('button, a, input') && window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'smooth' });

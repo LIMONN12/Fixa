@@ -451,13 +451,15 @@ test('обслуживание: уборка журнала, пересчёт с
   const raw = env.DB.raw;
   const t = Math.floor(Date.now() / 1000), today = Math.floor(t / 86400);
   raw.prepare("INSERT INTO log (t, kind) VALUES (?, 'login')").run(t - 31 * 86400);
-  raw.prepare("INSERT INTO visits (day, ip) VALUES (?, 'a'), (?, 'b'), (?, 'c')").run(today - 1, today - 1, today);
+  raw.prepare("INSERT INTO visits (day, ip) VALUES (?, 'a'), (?, 'b'), (?, 'c'), (?, 'old')").run(today - 1, today - 1, today, today - 40);
   raw.prepare('UPDATE users SET storage = 5 WHERE id = ?').run(admin.id);
   raw.prepare('UPDATE books SET likes = 9, comments = 9 WHERE id = ?').run(id);
   ok(await admin.cl.call('POST', '/api/admin/maintenance', { action: 'cleanup' }));
   assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM log WHERE t < ?').get(t - 30 * 86400).n, 0);
-  assert.equal(raw.prepare("SELECT n FROM daily WHERE day = ? AND k = 'uv'").get(today - 1).n, 2);
-  assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM visits').get().n, 1);
+  // Хэши за последние 31 день остаются (для «людей за неделю и месяц»), старые сводятся в число за день
+  assert.equal(raw.prepare("SELECT n FROM daily WHERE day = ? AND k = 'uv'").get(today - 40).n, 1);
+  assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM visits WHERE day < ?').get(today - 31).n, 0);
+  assert.ok(raw.prepare('SELECT COUNT(*) AS n FROM visits').get().n >= 3);
   ok(await admin.cl.call('POST', '/api/admin/maintenance', { action: 'recount' }));
   const b = (await admin.cl.call('GET', `/api/books/${id}`)).data.book;
   assert.deepEqual([b.likes, b.comments], [0, 0]);
@@ -498,4 +500,36 @@ test('старая база обновляется сама: новые стол
   const u = await user(env, 'newbie');
   assert.equal((await u.cl.call('POST', '/api/books/oldbook0001/comments', { body: 'Привет из новой версии' })).status, 201);
   assert.equal((await u.cl.call('POST', '/api/users/veteran/follow', { on: true })).data.followers, 1);
+});
+
+test('посетители: раз в сутки с устройства, люди за день, неделю и месяц, доли устройств', async () => {
+  const env = newEnv();
+  const admin = await user(env, 'boss');
+  grant(env, admin.id);
+  const hi = (ip, body) => client(env, ip).call('POST', '/api/hello', body);
+  assert.equal((await hi('1.1.1.1', { first: true, app: true, os: 'ios', lang: 'ru' })).status, 200);
+  await hi('1.1.1.2', { first: true, app: false, os: 'android', lang: 'uk' });
+  await hi('1.1.1.3', { first: false, app: false, os: 'desktop', lang: 'en' });
+  await hi('1.1.1.3', { first: false, app: false, os: 'desktop', lang: 'en' });
+  assert.equal((await hi('1.1.1.4', { os: 'чайник', lang: 'xx', first: 'yes' })).status, 200, 'мусор не ломает');
+  // Чужой сайт без заголовка — отказ
+  assert.equal((await client(env).call('POST', '/api/hello', {}, { 'X-Fixa': '' })).status, 403);
+  const raw = env.DB.raw, today = Math.floor(Date.now() / 86400000);
+  raw.prepare("INSERT INTO visits (day, ip) VALUES (?, 'w1'), (?, 'w2'), (?, 'm1')").run(today - 3, today - 5, today - 20);
+  const ov = (await admin.cl.call('GET', '/api/admin/overview')).data;
+  // Сегодня: 4 адреса + админ; неделя: + w1, w2; месяц: + m1
+  const todayN = ov.people.today;
+  assert.ok(todayN >= 5, 'сегодня: ' + todayN);
+  assert.equal(ov.people.week, todayN + 2);
+  assert.equal(ov.people.month, todayN + 3);
+  assert.equal(ov.series.at(-1).uv, todayN, 'график — те же люди');
+  assert.equal(ov.series.at(-4).uv, 1);
+  assert.deepEqual([ov.mix.hello, ov.mix.new, ov.mix.app, ov.mix.os_ios, ov.mix.os_android, ov.mix.os_desktop, ov.mix.lg_ru, ov.mix.lg_uk, ov.mix.lg_en], [5, 2, 1, 1, 1, 2, 1, 1, 2]);
+  assert.equal(ov.mix['os_чайник'], undefined);
+  // Не чаще 5 раз в сутки с адреса
+  for (let i = 0; i < 6; i++) await hi('9.9.9.9', { os: 'ios' });
+  assert.equal((await admin.cl.call('GET', '/api/admin/overview')).data.mix.hello, 10);
+  // В режиме «только чтение» визиты всё равно считаются
+  await admin.cl.call('PUT', '/api/admin/settings', { readonly: true });
+  assert.equal((await hi('2.2.2.2', { os: 'ios' })).status, 200);
 });

@@ -95,6 +95,21 @@ const C = await device('admin');
 const G = await device('guest', { width: 360, height: 760 });
 let bookId = '', aHandle = '', bHandle = '';
 
+await step('Счётчик посетителей: приложение сообщает о себе раз в сутки', async () => {
+  curPage = G.page;
+  const hits = [];
+  G.page.on('request', (r) => { if (r.url().endsWith('/api/hello')) hits.push(r.postDataJSON()); });
+  await G.page.goto(url + '/#/');
+  await G.page.waitForSelector('.library');
+  await G.page.waitForTimeout(500);
+  await G.page.reload();
+  await G.page.waitForSelector('.library');
+  await G.page.waitForTimeout(500);
+  assert(hits.length === 1, 'запросов: ' + hits.length);
+  assert(hits[0].os === 'desktop' || hits[0].os === 'android' || hits[0].os === 'ios', 'тип устройства: ' + JSON.stringify(hits[0]));
+  assert(hits[0].lang === 'ru' && hits[0].app === false && Object.keys(hits[0]).sort().join() === 'app,first,lang,os', 'только обезличенные поля: ' + JSON.stringify(hits[0]));
+});
+
 await step('Публикация с жанром: чип жанра на странице книги', async () => {
   curPage = A.page;
   aHandle = await signUp(A, 'Автор Книг');
@@ -200,10 +215,14 @@ await step('Панель модератора: обзор с цифрами и �
   assert(stats.some((s) => s.startsWith('Профили3')), 'профили: ' + stats.join(' | '));
   assert(stats.some((s) => s.startsWith('Комментарии2')), 'комментарии');
   assert(stats.some((s) => s.startsWith('Ждут решения1')), 'очередь: ' + stats[0]);
+  const people = stats.find((s) => s.startsWith('Людей сегодня')) || '';
+  assert(/^Людей сегодня\d+вчера/.test(people), 'карточка людей: ' + people);
+  assert(await page.locator('.mix-row').count() === 7, 'доли устройств и языков');
+  assert((await page.textContent('.mix')).includes('Русский'), 'языки');
   assert(await page.locator('.adm-bar').count() === 14, '14 столбцов');
   await page.locator('.adm-card .gchip', { hasText: 'Регистрации' }).click();
   assert((await page.textContent('.adm-total')).trim() === '3', 'регистрации за 14 дней: ' + await page.textContent('.adm-total'));
-  await page.locator('.adm-card .gchip', { hasText: 'Посетители' }).click();
+  await page.locator('.adm-card .gchip', { hasText: 'Люди' }).click();
   assert(await fits(page), 'обзор шире экрана');
   await page.waitForTimeout(400);
   await C.shot('s05-admin-overview');

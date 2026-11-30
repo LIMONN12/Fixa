@@ -1,6 +1,6 @@
 // Service worker: офлайн-режим. Кэшируются только файлы приложения с нашего домена.
 // ⚠️ Меняйте версию при каждом обновлении сайта — так пользователи получат свежие файлы
-const VERSION = 'fixa-v1.7.1';
+const VERSION = 'fixa-v1.7.2';
 const SHELL = [
   '/', '/index.html', '/manifest.webmanifest', '/css/app.css',
   '/js/app.js', '/js/ui.js', '/js/i18n.js', '/js/bionic.js', '/js/settings.js', '/js/db.js',

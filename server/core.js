@@ -303,8 +303,9 @@ export async function cleanup(db) {
     .concat(db.prepare('DELETE FROM transfers WHERE expires < ?1').bind(t))
     .concat(db.prepare('DELETE FROM log WHERE t < ?1').bind(t - 30 * DAY))
     .concat(db.prepare('DELETE FROM notes WHERE created < ?1').bind(t - 90 * DAY))
-    .concat(db.prepare("INSERT INTO daily (day, k, n) SELECT day, 'uv', COUNT(*) FROM visits WHERE day < ?1 GROUP BY day ON CONFLICT(day, k) DO UPDATE SET n = n + excluded.n").bind(today))
-    .concat(db.prepare('DELETE FROM visits WHERE day < ?1').bind(today))
+    // Хэши адресов по дням живут 31 день (для «людей за неделю и месяц»), потом остаётся только число за день
+    .concat(db.prepare("INSERT INTO daily (day, k, n) SELECT day, 'uv', COUNT(*) FROM visits WHERE day < ?1 GROUP BY day ON CONFLICT(day, k) DO UPDATE SET n = excluded.n").bind(today - 31))
+    .concat(db.prepare('DELETE FROM visits WHERE day < ?1').bind(today - 31))
     .concat(db.prepare('DELETE FROM daily WHERE day < ?1').bind(today - 400)));
   forgetBlocks(db);
 }

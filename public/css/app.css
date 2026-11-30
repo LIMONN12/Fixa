@@ -1017,3 +1017,11 @@ button.chip.mini:disabled { opacity: 1; }
 .bs-mark .bs-hit { flex: 1; min-width: 0; }
 .bs-mark .bs-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .bs-mark .icon-btn { flex: none; color: var(--muted); }
+
+.mix { display: grid; gap: 8px; }
+.mix hr { border: 0; border-top: 1px solid var(--border); margin: 2px 0; }
+.mix-row { display: grid; grid-template-columns: minmax(0, 9.5em) minmax(0, 1fr) 3.2em; align-items: center; gap: 10px; font-size: 14px; }
+.mix-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mix-bar { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.mix-bar span { display: block; height: 100%; background: var(--accent); transform-origin: left; border-radius: 99px; }
+.mix-row strong { text-align: right; font-variant-numeric: tabular-nums; }

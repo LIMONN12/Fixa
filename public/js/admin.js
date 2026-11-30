@@ -108,7 +108,7 @@ export function renderAdmin(root, ctx, { sub = '' } = {}) {
 }
 
 // ---------------- Обзор ----------------
-const METRICS = ['uv', 'reg', 'pub', 'cmt', 'dl', 'req', 'rl', 'err'];
+const METRICS = ['uv', 'new', 'reg', 'pub', 'cmt', 'dl', 'req', 'rl', 'err'];
 
 function chartCard(series) {
   let metric = 'uv';
@@ -155,7 +155,7 @@ function overviewView(env) {
         flags.length ? h('button', { class: 'adm-flags', onClick: () => env.go('site') }, icon('sliders', 18), h('span', { text: flags.join(' · ') }), h('span', { class: 'chev', text: '›' })) : null,
         h('div', { class: 'adm-stats' },
           stat(a('sQueue'), nf(d.queue), d.queue ? a('needsLook') : a('allClear'), () => env.go('queue')),
-          stat(a('sVisitors'), nf(today.uv), a('todayLabel')),
+          stat(a('sPeople'), nf(d.people.today), a('peopleSub', { y: nf(d.people.yesterday), w: nf(d.people.week), m: nf(d.people.month) })),
           stat(a('sUsers'), nf(d.users.total), a('plusDay', { n: d.users.d1 }) + ' · ' + a('plusWeek', { n: d.users.d7 }), () => env.go('users')),
           stat(a('sActive'), nf(d.users.a1), a('activeSub', { h: d.users.h1, w: d.users.a7 }), () => env.go('users', { sort: 'seen' })),
           stat(a('sBooks'), nf(d.books.total), a('booksSub', { p: d.books.pub, n: d.books.d1 }), () => env.go('books')),
@@ -163,6 +163,7 @@ function overviewView(env) {
           stat(a('sDownloads'), nf(d.books.downloads), a('likesSub', { n: nf(d.books.likes) })),
           stat(a('sSessions'), nf(d.sessions), a('bannedSub', { b: d.users.banned, k: d.blocks }), () => env.go('sessions'))),
         chartCard(d.series),
+        mixCard(d.mix || {}, d.people),
         h('section', { class: 'adm-card' },
           h('h4', { class: 'ap-title', text: a('storage') }),
           h('div', { class: 'cloud-bar' + (pct > 0.85 ? ' hot' : '') }, h('span', { style: { transform: `scaleX(${pct})` } })),
@@ -179,6 +180,29 @@ function overviewView(env) {
     } catch (e) { fill(box, errEl(e, load)); }
   })();
   return box;
+}
+
+/** Чем пользуются: устройства, установлено ли приложение, языки (доли за 30 дней) */
+function mixCard(mix, people) {
+  const days = mix.hello || 0;
+  if (!days) return h('section', { class: 'adm-card' }, h('h4', { class: 'ap-title', text: a('mixTitle') }), h('p', { class: 'muted small', text: a('mixEmpty') }));
+  const share = (n) => Math.round(((n || 0) / days) * 100);
+  const bar = (label, n) => h('div', { class: 'mix-row' },
+    h('span', { class: 'mix-label', text: label }),
+    h('span', { class: 'mix-bar' }, h('span', { style: { transform: `scaleX(${Math.min(1, (n || 0) / days)})` } })),
+    h('strong', { text: share(n) + '%' }));
+  return h('section', { class: 'adm-card' },
+    h('h4', { class: 'ap-title', text: a('mixTitle') }),
+    h('div', { class: 'adm-facts' },
+      h('div', {}, h('dt', { text: a('mixMonth') }), h('dd', { text: nf(people.month) })),
+      h('div', {}, h('dt', { text: a('mixNew') }), h('dd', { text: nf(mix.new || 0) }))),
+    h('div', { class: 'mix' },
+      bar('iPhone / iPad', mix.os_ios), bar('Android', mix.os_android), bar(a('mixDesktop'), mix.os_desktop),
+      h('hr'),
+      bar(a('mixInstalled'), mix.app),
+      h('hr'),
+      bar('Русский', mix.lg_ru), bar('Українська', mix.lg_uk), bar('English', mix.lg_en)),
+    h('p', { class: 'muted small', text: a('mixNote') }));
 }
 
 // ---------------- Очередь ----------------
