@@ -9,6 +9,7 @@ import { openFlow } from './flow.js';
 import { appearanceSheet } from './appearance.js';
 import { createPager } from './pager.js';
 import { startSession, bookFinished } from './stats.js';
+import { searchBook, snippet, rangesIn, paraHas, MAX_HITS } from './booksearch.js';
 
 /**
  * Читалка. Два режима: постраничный (сдвиг / перелистывание страницы, как в Apple Books)
@@ -34,14 +35,15 @@ export async function renderReader(root, id, ctx) {
   const timeLeft = h('span', { class: 'rd-time' });
   const scrollBtn = h('button', { class: 'icon-btn', 'aria-label': t('autoscroll'), 'aria-pressed': 'false', hidden: settings.pageTurn !== 'scroll', onClick: () => layout?.autoscroll?.toggle() }, icon('scroll'));
   const bionicBtn = h('button', { class: 'icon-btn', 'aria-label': t('bionic'), 'aria-pressed': String(settings.bionic), onClick: () => { setSetting('bionic', !settings.bionic); haptic(); } }, icon('bold'));
-  const bar = h('header', { class: 'rd-bar' },
+  const bar = h('header', { class: 'rd-bar' + (chapters.length > 1 ? ' has-ch' : '') },
     h('button', { class: 'icon-btn', 'aria-label': t('back'), onClick: () => ctx.go('#/') }, icon('back')),
     h('div', { class: 'rd-title' }, h('strong', { text: doc.title }), timeLeft),
     h('div', { class: 'rd-actions' },
       bionicBtn,
       scrollBtn,
       h('button', { class: 'icon-btn', 'aria-label': t('flow'), onClick: startFlow }, icon('play')),
-      chapters.length > 1 ? h('button', { class: 'icon-btn', 'aria-label': t('chapters'), onClick: showChapters }, icon('list')) : null,
+      h('button', { class: 'icon-btn rd-search-btn', 'aria-label': t('searchBook'), onClick: () => showContents({ focus: true }) }, icon('search')),
+      chapters.length > 1 ? h('button', { class: 'icon-btn', 'aria-label': t('chapters'), onClick: () => showContents() }, icon('list')) : null,
       h('button', { class: 'icon-btn', 'aria-label': t('appearance'), onClick: () => appearanceSheet(ctx) }, icon('textsize'))),
     h('div', { class: 'progress' }, progressFill));
   const body = h('div', { class: 'rd-body' });
@@ -69,7 +71,15 @@ export async function renderReader(root, id, ctx) {
       view.classList.remove('immersive'); // после остановки снова видна панель
     }
   };
-  const view = h('div', { class: 'reader-view' }, body, foot, bar, asPill, dimmer);
+  // Панель поиска: «3 из 17», к предыдущему и следующему совпадению, назад к месту чтения, закрыть
+  const findCount = h('button', { class: 'find-count', 'aria-label': t('searchBook'), onClick: () => showContents() });
+  const findPill = h('div', { class: 'find-pill', hidden: true, role: 'toolbar', 'aria-label': t('searchBook') },
+    h('button', { class: 'as-btn', 'aria-label': t('findBack'), onClick: () => endFind(true) }, icon('undo', 18)),
+    h('button', { class: 'as-btn', 'aria-label': t('findPrev'), onClick: () => stepFind(-1) }, icon('back', 18)),
+    findCount,
+    h('button', { class: 'as-btn find-next', 'aria-label': t('findNext'), onClick: () => stepFind(1) }, icon('back', 18)),
+    h('button', { class: 'as-btn', 'aria-label': t('findClose'), onClick: () => endFind(false) }, icon('close', 18)));
+  const view = h('div', { class: 'reader-view' }, body, foot, bar, asPill, findPill, dimmer);
   view.addEventListener('pointerdown', () => { if (!asPill.hidden) wake(); }, { passive: true });
   root.replaceChildren(view);
 
@@ -120,7 +130,8 @@ export async function renderReader(root, id, ctx) {
     countProgress();
     save();
     mirrorSoon();
-    if (doc.progress >= 1) finished();
+    // Прыжок в конец книги (поиск, оглавление) — ещё не «дочитал»
+    if (doc.progress >= 1 && Date.now() - jumpedAt > 1500) finished();
   }
 
   let didFinish = !!doc.finishedAt;
@@ -135,6 +146,12 @@ export async function renderReader(root, id, ctx) {
 
   const toggleChrome = () => view.classList.toggle('immersive');
 
+  // Состояние поиска по книге (объявлено до раскладки: она сообщает о каждой отрисовке)
+  const canHighlight = typeof globalThis.Highlight === 'function' && !!globalThis.CSS?.highlights;
+  let find = null;      // { q, hits, total, idx, origin }
+  let lastQuery = '';
+  let jumpedAt = 0;     // когда последний раз перешли по поиску или оглавлению
+
   // ----- Режимы -----
   let layout = null;
   function mountLayout() {
@@ -143,9 +160,10 @@ export async function renderReader(root, id, ctx) {
     view.classList.toggle('paged', settings.pageTurn !== 'scroll');
     scrollBtn.hidden = settings.pageTurn !== 'scroll';
     onAuto(false);
+    const onRendered = () => paintFind();
     layout = settings.pageTurn === 'scroll'
-      ? createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, onAuto })
-      : createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, mode: () => settings.pageTurn, onTurned: () => session.page() });
+      ? createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, onAuto, onRendered })
+      : createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, mode: () => settings.pageTurn, onTurned: () => session.page(), onRendered });
   }
   mountLayout();
 
@@ -185,17 +203,123 @@ export async function renderReader(root, id, ctx) {
     if (!flowCtl) session.pause(false);
   }
 
-  function showChapters() {
-    const list = h('div', { class: 'chapter-list' }, chapters.map((c, i) =>
-      h('button', { class: 'chapter-item' + (i === pos.ch ? ' current' : ''), onClick: () => { s.close(); layout.jumpTo(i, 0); } },
+  // ----- Поиск по книге -----
+  // Найденное подсвечивается через CSS Custom Highlight API: разметка абзацев не меняется,
+  // поэтому раскладка страниц остаётся прежней. Где API нет — абзац коротко мигает.
+
+  function paintFind() {
+    if (!canHighlight) return;
+    CSS.highlights.delete('fx-find');
+    CSS.highlights.delete('fx-find-cur');
+    if (!find || !layout?.paras) return;
+    const all = new Highlight(), cur = new Highlight();
+    const hit = find.hits[find.idx];
+    for (const [el, ch, p] of layout.paras()) {
+      if (!paraHas(chapters, ch, p, find.q)) continue;
+      rangesIn(el, find.q).forEach((r, n) => (hit && ch === hit.ch && p === hit.p && n === hit.n ? cur : all).add(r));
+    }
+    cur.priority = 1;
+    CSS.highlights.set('fx-find', all);
+    CSS.highlights.set('fx-find-cur', cur);
+  }
+
+  function goHit(idx) {
+    if (!find) return;
+    find.idx = (idx + find.hits.length) % find.hits.length;
+    const hit = find.hits[find.idx];
+    skipDelta = true; // переход по результатам поиска — не «прочитанные слова»
+    jumpedAt = Date.now();
+    layout.autoscroll?.stop();
+    view.classList.remove('immersive');
+    layout.revealAt(hit.ch, hit.p, (el) => rangesIn(el, find.q)[hit.n] || null);
+    paintFind();
+    if (!canHighlight) {
+      requestAnimationFrame(() => {
+        const el = layout.paras().find(([, ch, p]) => ch === hit.ch && p === hit.p)?.[0];
+        if (el) { el.classList.remove('fx-flash'); void el.offsetWidth; el.classList.add('fx-flash'); }
+      });
+    }
+    findCount.textContent = t('pageOf', { a: nf(find.idx + 1), b: nf(find.hits.length) + (find.total > find.hits.length ? '+' : '') });
+    findPill.hidden = false;
+    view.classList.add('finding');
+  }
+  const stepFind = (d) => { haptic(); goHit(find.idx + d); };
+
+  /** Закрыть поиск; back — вернуться туда, где читали до поиска */
+  function endFind(back) {
+    if (!find) return;
+    const origin = find.origin;
+    find = null;
+    findPill.hidden = true;
+    view.classList.remove('finding');
+    paintFind();
+    if (back && origin) { skipDelta = true; jumpedAt = Date.now(); layout.jumpTo(origin.ch, origin.p); }
+  }
+
+  /** Лист «Поиск и оглавление»: строка поиска сверху, под ней главы или найденные места */
+  function showContents({ focus = false } = {}) {
+    const input = h('input', { type: 'search', placeholder: t('searchBookPh'), 'aria-label': t('searchBook'), enterkeyhint: 'search', autocapitalize: 'none', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false' });
+    input.value = find ? lastQuery : '';
+    const out = h('div', { class: 'bs-out' });
+    let res = null;
+    const pick = (i) => {
+      const origin = find?.origin || { ...pos };
+      find = { q: res.q, hits: res.hits, total: res.total, idx: i, origin };
+      s.close();
+      goHit(i);
+    };
+    const chapterList = () => h('div', { class: 'chapter-list' }, chapters.map((c, i) =>
+      h('button', { class: 'chapter-item' + (i === pos.ch ? ' current' : ''), onClick: () => { s.close(); endFind(false); jumpedAt = Date.now(); layout.jumpTo(i, 0); } },
         h('span', { class: 'chapter-num', text: String(i + 1) }), h('span', { text: c.title || String(i + 1) }))));
-    const s = sheet(h('div', {}, h('h3', { class: 'sheet-title', text: t('chapters') }), list), { tall: true });
-    requestAnimationFrame(() => list.querySelector('.current')?.scrollIntoView({ block: 'center' }));
+    const title = h('h3', { class: 'sheet-title' });
+    function paint() {
+      lastQuery = input.value;
+      res = searchBook(chapters, input.value);
+      title.textContent = t(res || chapters.length < 2 ? 'searchBook' : 'chapters');
+      if (!res) {
+        out.replaceChildren(chapters.length > 1 ? chapterList() : h('p', { class: 'muted center bs-hint', text: t('searchBookHint') }));
+        requestAnimationFrame(() => out.querySelector('.current')?.scrollIntoView({ block: 'center' }));
+        return;
+      }
+      if (!res.total) {
+        out.replaceChildren(h('div', { class: 'bs-none' }, h('strong', { text: t('searchNothing') }), h('p', { class: 'muted', text: t('searchNothingText') })));
+        return;
+      }
+      const qLen = res.q.length;
+      const here = find && find.q === res.q ? find.idx : -1;
+      out.replaceChildren(
+        h('p', { class: 'muted small bs-count', text: t('foundN', { n: nf(res.total) }) + (res.total > res.hits.length ? ' · ' + t('foundFirst', { n: nf(MAX_HITS) }) : '') }),
+        h('div', { class: 'bs-list' }, res.hits.map((hit, i) => {
+          const sn = snippet(chapters, hit, qLen);
+          const pct = total > 1 ? Math.round((((offsets[hit.ch] || 0) + hit.p) / (total - 1)) * 100) : 0;
+          return h('button', { class: 'bs-hit' + (i === here ? ' current' : ''), onClick: () => pick(i) },
+            h('span', { class: 'bs-text' }, sn.before, h('mark', { text: sn.match }), sn.after),
+            h('small', { class: 'muted', text: (chapters.length > 1 && chapters[hit.ch].title ? chapters[hit.ch].title + ' · ' : '') + pct + '%' }));
+        })));
+      requestAnimationFrame(() => out.querySelector('.bs-hit.current')?.scrollIntoView({ block: 'center' }));
+    }
+    input.addEventListener('input', debounce(paint, 160));
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      paint();
+      if (!res?.total) return;
+      // Enter — к первому совпадению от места чтения и дальше
+      const next = res.hits.findIndex((x) => x.ch > pos.ch || (x.ch === pos.ch && x.p >= pos.p));
+      pick(next < 0 ? 0 : next);
+    });
+    const s = sheet(h('div', { class: 'bs' },
+      title, h('label', { class: 'search' }, icon('search', 18), input), out), { tall: true, label: t('searchBook') });
+    paint();
+    // Фокус — сразу, внутри нажатия: иначе на iPhone не откроется клавиатура
+    if (focus) input.focus();
   }
 
   const onKey = (e) => {
     if (document.querySelector('dialog[open]') || document.querySelector('.flow')) return;
-    if (e.key === 'Escape') { ctx.go('#/'); return; }
+    // Ctrl/⌘+F — поиск по книге вместо поиска браузера (он не видит текст за пределами страницы)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); showContents({ focus: true }); return; }
+    if (e.key === 'Escape') { if (find) endFind(false); else ctx.go('#/'); return; }
     // Пробел/Enter на кнопке панели не должен ещё и листать страницу
     if ((e.key === ' ' || e.key === 'Enter') && e.target.closest?.('button, input, select, textarea, a')) return;
     layout.onKey?.(e);
@@ -206,6 +330,7 @@ export async function renderReader(root, id, ctx) {
     // Ушли из книги (жест «назад», ссылка) при открытом Flow — закрываем его и сохраняем место
     if (flowCtl) { try { flowCtl.close(); } catch {} }
     session.stop();
+    find = null; paintFind();
     off(); layout?.destroy();
     clearTimeout(idleT);
     document.removeEventListener('keydown', onKey);
@@ -216,7 +341,7 @@ export async function renderReader(root, id, ctx) {
 }
 
 /** Режим «Лента»: непрерывная прокрутка с подгрузкой глав */
-function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome, start, docLang, onAuto }) {
+function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome, start, docLang, onAuto, onRendered }) {
   const article = h('article', { class: 'rd-text', lang: docLang || null });
   const scroller = h('main', { class: 'reader', tabindex: '-1' }, article);
   body.append(scroller);
@@ -255,6 +380,7 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
     article.insertBefore(el, sentinel);
     rendered.push({ ch: ci, el });
     observe(el);
+    onRendered?.();
     if (rendered.length > 4) {
       const first = rendered.shift();
       const hgt = first.el.offsetHeight;
@@ -274,6 +400,7 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
     rendered.unshift({ ch: ci, el });
     observe(el);
     prevBtn.hidden = ci === 0;
+    onRendered?.();
   }
   function jumpTo(ch, p = 0) {
     rendered.splice(0).forEach((r) => { unobserve(r.el); r.el.remove(); });
@@ -288,14 +415,33 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
       if (auto) auto.pos = scroller.scrollTop;
     });
     setPos(ch, p);
+    onRendered?.();
+  }
+  /** Переход к месту внутри абзаца (результат поиска): найденное оказывается в верхней трети экрана */
+  function revealAt(ch, p, getRange) {
+    jumpTo(ch, p);
+    requestAnimationFrame(() => {
+      const el = article.querySelector(`p[data-ch="${Number(ch)}"][data-p="${Number(p)}"]`);
+      const rect = (el && getRange?.(el))?.getClientRects()[0];
+      if (!rect) return;
+      const top = scroller.getBoundingClientRect().top;
+      if (rect.top - top < 80 || rect.bottom - top > scroller.clientHeight * 0.7) scroller.scrollTop += rect.top - top - scroller.clientHeight * 0.3;
+      if (auto) auto.pos = scroller.scrollTop;
+    });
   }
   const endIo = new IntersectionObserver((entries) => {
     if (!entries.some((e) => e.isIntersecting)) return;
     const last = rendered[rendered.length - 1]?.ch ?? -1;
     if (last + 1 < chapters.length) appendChapter(last + 1);
-    else setPos(chapters.length - 1, chapters[chapters.length - 1].paras.length - 1, { atEnd: true, page: 0, pages: 1 });
   }, { root: scroller, rootMargin: '0px 0px 300px 0px' });
   endIo.observe(sentinel);
+  // Следующая глава подгружается заранее (за 300 px), а книга считается дочитанной,
+  // только когда её конец действительно показался на экране
+  const doneIo = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    if ((rendered[rendered.length - 1]?.ch ?? -1) === chapters.length - 1) setPos(chapters.length - 1, chapters[chapters.length - 1].paras.length - 1, { atEnd: true, page: 0, pages: 1 });
+  }, { root: scroller });
+  doneIo.observe(sentinel);
 
   scroller.addEventListener('click', (e) => {
     if (e.target.closest('button,a') || getSelection()?.toString()) return;
@@ -382,6 +528,8 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
     kind: 'scroll',
     autoscroll,
     jumpTo,
+    revealAt,
+    paras: () => [...article.querySelectorAll('p[data-p]')].map((el) => [el, Number(el.dataset.ch), Number(el.dataset.p)]),
     relayout() {
       // Перерисовка с сохранением абзаца
       const top = [...visible].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
@@ -392,6 +540,6 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
       if (e.key === ' ' || e.key === 'PageDown' || e.key === 'ArrowDown') { e.preventDefault(); scroller.scrollBy({ top: (e.shiftKey ? -1 : 1) * scroller.clientHeight * 0.85, behavior: 'smooth' }); }
       else if (e.key === 'PageUp' || e.key === 'ArrowUp') { e.preventDefault(); scroller.scrollBy({ top: -scroller.clientHeight * 0.85, behavior: 'smooth' }); }
     },
-    destroy() { stopAuto(); io.disconnect(); endIo.disconnect(); unsub(); },
+    destroy() { stopAuto(); io.disconnect(); endIo.disconnect(); doneIo.disconnect(); unsub(); },
   };
 }

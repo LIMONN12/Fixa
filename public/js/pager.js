@@ -8,7 +8,7 @@ import { h, haptic as buzz } from './ui.js';
 const SLIDE_MS = 300;
 const EASE = 'cubic-bezier(.22,.8,.24,1)';
 
-export function createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start, mode, docLang, onTurned, onTurnStart }) {
+export function createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start, mode, docLang, onTurned, onTurnStart, onRendered }) {
   const pages = h('div', { class: 'pg-pages rd-text', lang: docLang || null });
   const frame = h('div', { class: 'pg-frame' }, pages);
   const stage = h('div', { class: 'pg-stage', role: 'document', 'aria-roledescription': 'book' }, frame);
@@ -29,6 +29,7 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
     pages.replaceChildren(frag);
     ch = ci;
     measure();
+    onRendered?.(); // новая глава на экране — читалка заново подсвечивает найденное
   }
 
   function measure() {
@@ -479,6 +480,20 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
     report();
   }
 
+  /**
+   * Переход к месту внутри абзаца (результат поиска): абзац может занимать несколько страниц,
+   * поэтому страницу определяем по положению найденного фрагмента. getRange(el) → Range или null.
+   */
+  function revealAt(ci, p, getRange) {
+    jumpTo(ci, p);
+    const el = pages.querySelector(`p[data-p="${Number(p)}"]`);
+    const rect = (el && getRange?.(el))?.getClientRects()[0];
+    if (!rect) return;
+    const x = rect.left - pages.getBoundingClientRect().left;
+    const pg = Math.max(0, Math.min(pageCount - 1, Math.floor((x + 2) / stride)));
+    if (pg !== page) { page = pg; place(); report(); }
+  }
+
   requestAnimationFrame(() => {
     lastW = stage.clientWidth; lastH = stage.clientHeight;
     jumpTo(start.ch, start.p);
@@ -489,6 +504,9 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
   return {
     kind: 'paged',
     jumpTo,
+    revealAt,
+    /** Отрисованные абзацы: [элемент, глава, номер абзаца] */
+    paras: () => [...pages.querySelectorAll('p[data-p]')].map((el) => [el, ch, Number(el.dataset.p)]),
     relayout,
     next: () => go(1),
     prev: () => go(-1),

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node tests/devserver.mjs",
-    "test": "node --test tests/server.test.mjs tests/portal.test.mjs tests/social.test.mjs && node tests/e2e.mjs && node tests/e2e-portal.mjs && node tests/e2e-social.mjs && node tests/e2e-move.mjs && node tests/e2e-android.mjs",
+    "test": "node --test tests/server.test.mjs tests/portal.test.mjs tests/social.test.mjs tests/search.test.mjs && node tests/e2e.mjs && node tests/e2e-search.mjs && node tests/e2e-portal.mjs && node tests/e2e-social.mjs && node tests/e2e-move.mjs && node tests/e2e-android.mjs",
     "perf": "node tools/perf.mjs",
     "screenshots": "node tools/screenshots.mjs"
   }

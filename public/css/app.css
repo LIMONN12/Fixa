@@ -944,3 +944,33 @@ button.chip.mini:disabled { opacity: 1; }
 .slot-block:empty, .plist:empty { display: none; }
 .feat-row { padding-bottom: 4px; }
 .adm-switch strong { font-weight: 600; }
+
+/* ---------- Поиск по книге ---------- */
+::highlight(fx-find) { background-color: rgb(255 204 0 / .42); }
+::highlight(fx-find-cur) { background-color: #ff9500; color: #111; }
+.fx-flash { animation: fx-flash 1.6s ease-out; border-radius: 6px; }
+@keyframes fx-flash { 0%, 35% { background-color: rgb(255 204 0 / .45); } 100% { background-color: transparent; } }
+/* В «Ленте» у книги с главами на узком телефоне шесть кнопок не помещаются — поиск остаётся в листе оглавления */
+@media (max-width: 430px) { .reader-view:not(.paged) .rd-bar.has-ch .rd-search-btn { display: none; } }
+@media (max-width: 380px) { .rd-actions .icon-btn { width: 38px; } }
+.find-pill { position: absolute; left: 50%; bottom: calc(40px + var(--safe-b)); z-index: 6; display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 99px; background: color-mix(in srgb, rgb(var(--r-fg)) 10%, var(--r-bg)); color: rgb(var(--r-fg)); box-shadow: 0 10px 30px rgb(0 0 0 / .18), 0 0 0 1px rgb(var(--r-fg) / .08); transform: translateX(-50%); transition: opacity .4s, transform .3s; animation: as-in .35s cubic-bezier(.2,1.2,.4,1) both; }
+.find-pill { gap: 2px; animation: none; }
+.find-pill[hidden] { display: none; }
+.find-count { min-width: 76px; padding: 0 6px; height: 40px; border-radius: 99px; text-align: center; color: inherit; font: 600 14px/1 var(--ui-font); font-variant-numeric: tabular-nums; }
+.find-count:active { background: rgb(var(--r-fg) / .1); }
+.find-next .ic { transform: rotate(180deg); }
+.bs { display: grid; gap: 12px; min-width: 0; }
+.bs .search { background: var(--bg); }
+.bs-out { max-height: calc(92dvh - 190px); overflow-y: auto; overscroll-behavior: contain; margin: 0 -6px; padding: 0 6px; }
+.bs .chapter-list { max-height: none; overflow: visible; }
+.bs-count { margin: 0 0 8px; }
+.bs-list { display: grid; gap: 6px; }
+.bs-hit { display: grid; gap: 4px; width: 100%; padding: 11px 13px; border-radius: 14px; background: var(--bg); text-align: left; color: var(--text); }
+.bs-hit:active { transform: scale(.99); }
+.bs-hit.current { box-shadow: inset 0 0 0 2px var(--accent); }
+.bs-text { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.bs-text mark { background: rgb(255 204 0 / .5); color: inherit; border-radius: 3px; padding: 0 1px; font-weight: 600; }
+.bs-hit small { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bs-none { display: grid; gap: 4px; justify-items: center; text-align: center; padding: 34px 10px; }
+.bs-none p, .bs-hint { margin: 0; }
+.bs-hint { padding: 30px 10px; }
