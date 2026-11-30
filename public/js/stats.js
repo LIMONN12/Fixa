@@ -1,5 +1,5 @@
 // Статистика чтения: время, слова, страницы по дням, цель дня, серии и достижения.
-// Всё хранится только на устройстве (localStorage).
+// Хранится на устройстве (localStorage); с профилем — ещё и в профиле (cloud.js: syncStats).
 
 const KEY = 'fixa.stats';
 const DAY_MS = 864e5;
@@ -227,7 +227,12 @@ export function mergeStats(o) {
   stats.booksFinished = Math.max(stats.booksFinished, n(o.booksFinished));
   stats.bestStreak = Math.max(stats.bestStreak || 0, n(o.bestStreak));
   stats.flowBest = Math.max(stats.flowBest || 0, n(o.flowBest));
-  if (Array.isArray(o.tests) && !stats.tests.length) stats.tests = o.tests.filter((x) => x && typeof x.normal === 'number').slice(-20);
+  if (Array.isArray(o.tests)) {
+    const seen = new Set(stats.tests.map((x) => x.at));
+    const extra = o.tests.filter((x) => x && typeof x.normal === 'number' && typeof x.at === 'number' && !seen.has(x.at));
+    if (extra.length) stats.tests = stats.tests.concat(extra).sort((a, b) => a.at - b.at).slice(-20);
+  }
+  if (o.flags && typeof o.flags === 'object') for (const [k, v] of Object.entries(o.flags)) if (v && !stats.flags[k]) stats.flags[k] = v;
   save(true);
   emit('change');
 }

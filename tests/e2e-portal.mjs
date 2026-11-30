@@ -186,6 +186,8 @@ await step('Облако: синхронизация и восстановлен
   await importFile(page, 'doc.docx'); // новая книга — уйдёт в облако как личная
   await page.goto(url + '/#/me');
   await page.waitForSelector('.cloud-card');
+  // Статистика с этого устройства должна попасть в профиль
+  await page.evaluate(() => import('/js/stats.js').then((m) => m.mergeStats({ days: { '2020-01-01': { ms: 123456, words: 777, pages: 1, flow: 0 } }, unlocked: { e2e_badge: 1 } })));
   await page.locator('.cloud-card button', { hasText: 'Синхронизировать' }).click();
   await page.locator('.cloud-card', { hasText: 'Синхронизировано' }).waitFor({ timeout: 10000 });
   const usage = await page.textContent('.cloud-card');
@@ -204,6 +206,9 @@ await step('Облако: синхронизация и восстановлен
   await B.page.click('.me-hero .btn.primary');
   await B.page.locator('dialog .auth-pane .btn.primary:not([disabled])', { hasText: 'Войти с passkey' }).click();
   await toastText(B.page, 'Добро пожаловать');
+  assert(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM user_stats').get().n === 1, 'статистика сохранена в профиле');
+  const merged = await B.page.waitForFunction(() => /2020-01-01/.test(localStorage.getItem('fixa.stats') || '') && /e2e_badge/.test(localStorage.getItem('fixa.stats') || ''), null, { timeout: 10000 }).then(() => true).catch(() => false);
+  assert(merged, 'статистика и достижения пришли на новое устройство');
   await B.page.locator('.cloud-card button', { hasText: 'Скачать на это устройство' }).click({ timeout: 10000 });
   await toastText(B.page, 'Скачано: 2', 15000);
   await B.page.goto(url + '/#/');

@@ -753,3 +753,4 @@ dialog.sheet.peek .sheet-panel { max-height: 58vh; box-shadow: 0 -10px 40px rgb(
 .move-input { text-align: center; font: 600 22px/1.2 ui-monospace, 'SF Mono', Menlo, monospace; letter-spacing: .1em; text-transform: uppercase; margin-bottom: 12px; }
 .move .btn.big + .btn.big { margin-top: 8px; }
 .move a.btn { text-decoration: none; }
+.support-mail { margin-top: 14px; text-align: center; }

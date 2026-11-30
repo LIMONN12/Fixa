@@ -297,3 +297,20 @@ test('www-адрес перенаправляется на основной', as
   assert.equal(res.status, 301);
   assert.equal(res.headers.get('Location'), 'https://fixareading.com/legal/terms.html?a=1');
 });
+
+test('статистика и достижения хранятся в профиле и удаляются вместе с ним', async () => {
+  const env = newEnv();
+  const auth = await softAuthenticator(RP);
+  const cl = client(env);
+  assert.equal((await cl.call('GET', '/api/me/stats')).status, 401);
+  assert.equal((await register(cl, auth, { handle: 'reader1' })).status, 200);
+  assert.deepEqual((await cl.call('GET', '/api/me/stats')).data, { stats: null, updated: 0 });
+  assert.equal((await cl.call('PUT', '/api/me/stats', { stats: { nope: 1 } })).status, 400);
+  const stats = { v: 1, days: { '2026-11-30': { ms: 60000, words: 250, pages: 2, flow: 0 } }, unlocked: { first_book: 1 }, booksFinished: 1 };
+  assert.equal((await cl.call('PUT', '/api/me/stats', { stats })).status, 200);
+  const got = await cl.call('GET', '/api/me/stats');
+  assert.deepEqual(got.data.stats, stats);
+  assert.ok(got.data.updated > 0);
+  assert.equal((await cl.call('DELETE', '/api/me')).status, 200);
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM user_stats').get().n, 0);
+});

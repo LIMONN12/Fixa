@@ -23,7 +23,8 @@ export function supportSheet() {
     h('h2', { text: t('supportTitle') }),
     h('p', { class: 'muted', text: t('supportText') }),
     h('button', { class: 'btn primary big', onClick: () => { openPatreon(); s.close(); } }, icon('heart', 18), t('supportBtn')),
-    h('button', { class: 'btn big ghost', onClick: () => s.close() }, t('later'))), { label: t('supportTitle') });
+    h('button', { class: 'btn big ghost', onClick: () => s.close() }, t('later')),
+    h('p', { class: 'muted small support-mail' }, t('supportMail') + ' ', h('a', { href: 'mailto:' + CONFIG.supportEmail, text: CONFIG.supportEmail }))), { label: t('supportTitle') });
   return s;
 }
 

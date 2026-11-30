@@ -13,7 +13,7 @@ import { CONFIG } from './config.js';
 import { renderPortal, renderUser, renderMe, publishSheet } from './portal.js';
 import { cachedMe, refreshMe, onAuth } from './api.js';
 import { avatarEl } from './auth.js';
-import { scheduleSync } from './cloud.js';
+import { scheduleSync, pushStats } from './cloud.js';
 import { backupSheet, trashSheet, purgeTrash } from './backup.js';
 import { applyMirror } from './positions.js';
 import { moveBanner, claimSheet, isOldHost } from './move.js';
@@ -313,7 +313,8 @@ function settingsSheet() {
   const body = h('div', { class: 'settings' },
     h('h3', { class: 'sheet-title', text: t('settings') }),
     h('section', { class: 'group support-group' },
-      h('button', { class: 'group-row', onClick: openPatreon }, icon('heart'), h('span', {}, h('strong', { text: t('supportBtn') }), h('small', { class: 'block muted', text: t('supportShort') })), h('span', { class: 'chev', text: '›' }))),
+      h('button', { class: 'group-row', onClick: openPatreon }, icon('heart'), h('span', {}, h('strong', { text: t('supportBtn') }), h('small', { class: 'block muted', text: t('supportShort') })), h('span', { class: 'chev', text: '›' })),
+      h('a', { class: 'group-row', href: 'mailto:' + CONFIG.supportEmail }, icon('mail'), h('span', {}, h('strong', { text: t('contact') }), h('small', { class: 'block muted', text: CONFIG.supportEmail })), h('span', { class: 'chev', text: '›' }))),
     h('section', { class: 'group' },
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/me'), 220); } },
         cachedMe() ? avatarEl(cachedMe(), 26) : icon('user'), h('span', {}, h('strong', { text: cachedMe()?.name || t('profileTitle') }), h('small', { class: 'block muted', text: cachedMe() ? '@' + cachedMe().handle : t('profileShort') })), h('span', { class: 'chev', text: '›' })),
@@ -329,7 +330,6 @@ function settingsSheet() {
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./appearance.js').then((m) => m.appearanceSheet(ctx)), 200); } }, icon('textsize'), t('appearance'), h('span', { class: 'chev', text: '›' })),
       h('label', { class: 'group-row' }, h('span', { text: t('language') }), langSel)),
     h('section', { class: 'group' },
-      h('a', { class: 'group-row', href: 'mailto:' + CONFIG.supportEmail }, t('contact')),
       h('a', { class: 'group-row', href: legalUrl(CONFIG.privacyUrl), target: '_blank', rel: 'noopener' }, t('privacy')),
       h('a', { class: 'group-row', href: legalUrl(CONFIG.termsUrl), target: '_blank', rel: 'noopener' }, t('terms'))),
     h('p', { class: 'muted small center', text: 'Fixa · v' + CONFIG.version + ' · ' + t('freeForever') }));
@@ -533,6 +533,9 @@ window.addEventListener('offline', () => toast(t('offline')));
   await route({ animate: true });
   // Профиль: обновляем с сервера и синхронизируем облако в фоне
   if (cachedMe()) refreshMe().then((me) => { if (me && settings.cloudSync) scheduleSync(3000); });
+  let statsTimer = 0;
+  onStats(() => { if (cachedMe()) { clearTimeout(statsTimer); statsTimer = setTimeout(() => pushStats(), 20000); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && cachedMe()) pushStats({ keepalive: true }); });
   onAuth((me) => {
     if (me) scheduleSync(1500);
     const nav = document.querySelector('.tabbar');

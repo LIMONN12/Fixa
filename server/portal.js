@@ -247,7 +247,7 @@ async function deleteMe(c) {
     c.db.prepare(`UPDATE books SET likes = MAX(0, likes - 1) WHERE id IN (SELECT book_id FROM likes WHERE user_id = ?1) AND owner != ?1`).bind(id),
     ...['blobs', 'likes', 'reports', 'library', 'progress'].map((tbl) => c.db.prepare(`DELETE FROM ${tbl} WHERE book_id IN (${mine})`).bind(id)),
     c.db.prepare('DELETE FROM books WHERE owner = ?1').bind(id),
-    ...['likes', 'library', 'progress', 'credentials', 'sessions'].map((tbl) => c.db.prepare(`DELETE FROM ${tbl} WHERE user_id = ?1`).bind(id)),
+    ...['likes', 'library', 'progress', 'credentials', 'sessions', 'user_stats'].map((tbl) => c.db.prepare(`DELETE FROM ${tbl} WHERE user_id = ?1`).bind(id)),
     c.db.prepare('DELETE FROM users WHERE id = ?1').bind(id),
   ]);
   c.setCookie = sessionCookie('', 0);
@@ -395,6 +395,29 @@ async function saveToLibrary(c, id) {
   if (!canRead(c, await bookRow(c, id))) throw new HttpError(404, 'not_found');
   await c.db.prepare('INSERT OR IGNORE INTO library (user_id, book_id, added) VALUES (?1, ?2, ?3)').bind(c.user.id, id, now()).run();
   return out(c, { ok: true });
+}
+
+// ---------------- Статистика и достижения профиля ----------------
+// Хранится как есть (JSON), объединяет клиент: берёт большее по дням и все достижения
+async function getStats(c) {
+  requireUser(c);
+  const row = await c.db.prepare('SELECT data, updated FROM user_stats WHERE user_id = ?1').bind(c.user.id).first();
+  let stats = null;
+  try { stats = row ? JSON.parse(row.data) : null; } catch {}
+  return out(c, { stats, updated: row?.updated || 0 });
+}
+
+async function putStats(c) {
+  requireUser(c);
+  await limit(c, 'st:' + c.user.id, 300, DAY);
+  const body = await readBody(c, 256 * 1024);
+  const s = body.stats;
+  if (!s || typeof s !== 'object' || Array.isArray(s) || !s.days || typeof s.days !== 'object') throw new HttpError(400, 'bad_input');
+  const data = JSON.stringify(s);
+  if (data.length > 256 * 1024) throw new HttpError(413, 'too_large');
+  const t = now();
+  await c.db.prepare('INSERT INTO user_stats (user_id, data, updated) VALUES (?1, ?2, ?3) ON CONFLICT(user_id) DO UPDATE SET data = ?2, updated = ?3').bind(c.user.id, data, t).run();
+  return out(c, { ok: true, updated: t });
 }
 
 // ---------------- Облачная библиотека ----------------
@@ -563,6 +586,8 @@ const ROUTES = [
   ['GET', /^\/api\/me\/library$/, myLibrary],
   ['DELETE', new RegExp(`^/api/me/library/${ID}$`), removeFromLibrary],
   ['PUT', /^\/api\/me\/progress$/, putProgress],
+  ['GET', /^\/api\/me\/stats$/, getStats],
+  ['PUT', /^\/api\/me\/stats$/, putStats],
   ['GET', /^\/api\/users\/([A-Za-z0-9_]{3,20})$/, getUser],
   ['GET', /^\/api\/books$/, listBooks],
   ['POST', /^\/api\/books$/, uploadBook],

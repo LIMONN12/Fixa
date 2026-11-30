@@ -2,6 +2,7 @@
 import { api, cachedMe, ApiError } from './api.js';
 import { listDocs, getContent, putDoc, getDoc } from './db.js';
 import { settings } from './settings.js';
+import { stats, mergeStats } from './stats.js';
 import { sanitizeBook } from './importers/index.js';
 import { b64uJson } from './bytes.js';
 
@@ -109,6 +110,27 @@ export async function localByCloudId(id) {
 }
 
 /** Отправить место чтения (keepalive — чтобы ушло даже при закрытии приложения) */
+/** Статистика и достижения: забрать из профиля, объединить с местными и сохранить обратно */
+let statsPushed = '';
+export async function syncStats() {
+  if (!cachedMe()) return;
+  const r = await api('/api/me/stats');
+  if (r.stats) mergeStats(r.stats);
+  const body = JSON.stringify(stats);
+  if (body === statsPushed && r.stats) return;
+  await api('/api/me/stats', { method: 'PUT', body: { stats } });
+  statsPushed = body;
+}
+
+/** Только отправить (после чтения, при сворачивании) — без лишних запросов, если ничего не менялось */
+export function pushStats({ keepalive = false } = {}) {
+  if (!cachedMe()) return Promise.resolve();
+  const body = JSON.stringify(stats);
+  if (body === statsPushed) return Promise.resolve();
+  return api('/api/me/stats', { method: 'PUT', body: { stats }, keepalive: keepalive && body.length < 60000 })
+    .then(() => { statsPushed = body; }).catch(() => {});
+}
+
 export function pushProgress(docs, { keepalive = false } = {}) {
   if (!cachedMe()) return Promise.resolve();
   const items = docs.filter((d) => d.cloudId && d.posAt && d.posAt > (d.syncedPosAt || 0))
@@ -143,6 +165,7 @@ export async function syncNow({ upload = settings.cloudSync } = {}) {
       }
     }
     await pushProgress(docs);
+    await syncStats().catch(() => {});
     const lib = await api('/api/me/library');
     docs = (await listDocs()).filter((d) => !d.deletedAt);
     const byCloud = new Map(docs.filter((d) => d.cloudId).map((d) => [d.cloudId, d]));
