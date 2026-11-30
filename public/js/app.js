@@ -19,6 +19,7 @@ import { applyMirror } from './positions.js';
 import { moveBanner, claimSheet, isOldHost } from './move.js';
 import { IS_IOS, IS_ANDROID, isStandalone, canPrompt, promptInstall, shouldOfferInstall, installGuide, installSheet, installTitle, installText } from './install.js';
 import { renderReader } from './reader.js';
+import { initBounce } from './bounce.js';
 import { supportSheet, supportBanner, maybeRemind, countOpen, openPatreon } from './support.js';
 import { importFile, ImportError, ACCEPT, MAX_FILE_MB, textToBook, htmlToBook, sanitizeBook } from './importers/index.js';
 
@@ -443,11 +444,31 @@ function librarySub(sub) {
   else if (!sub) document.querySelectorAll('dialog[open]').forEach((d) => d.close());
 }
 
+// У каждого экрана своё место прокрутки, как у вкладок на iPhone: вернулись — оказались там же.
+const scrollMem = new Map();
+let stopRestore = null;
+function restoreScroll(y) {
+  stopRestore?.();
+  const fits = () => document.scrollingElement.scrollHeight - innerHeight >= y - 1;
+  if (!y || fits()) { window.scrollTo(0, y || 0); return; }
+  window.scrollTo(0, 0);
+  // Содержимое ещё догружается — вернёмся на место, как только страница дорастёт (или человек начнёт листать сам)
+  const ro = new ResizeObserver(() => { if (fits()) { stop(); window.scrollTo(0, y); } });
+  const stop = () => { ro.disconnect(); clearTimeout(timer); removeEventListener('touchstart', stop, true); removeEventListener('wheel', stop, true); stopRestore = null; };
+  const timer = setTimeout(stop, 2500);
+  ro.observe(root);
+  addEventListener('touchstart', stop, { capture: true, passive: true });
+  addEventListener('wheel', stop, { capture: true, passive: true });
+  stopRestore = stop;
+}
+
 async function route(opts = {}) {
   const p = parseHash(location.hash || '#/');
   lastKey = p.key;
   // Тот же экран, другой лист (например, книга в портале) — не перерисовываем
   if (!opts.silent && !opts.force && view.key === p.key && view.onSub) { view.onSub(p.sub || ''); return; }
+  const fromY = Math.round(window.scrollY), same = view.key === p.key;
+  if (view.key && !view.key.startsWith('read:')) scrollMem.set(view.key, fromY);
   if (opts.navigated) document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   cleanup();
   cleanup = () => {};
@@ -478,6 +499,7 @@ async function route(opts = {}) {
     }
   }
   if (opts.enter) root.firstElementChild?.classList.add('fx-enter');
+  if (!p.id) restoreScroll(same ? fromY : scrollMem.get(p.key) || 0);
   syncThemeColor();
 }
 
@@ -564,6 +586,11 @@ window.addEventListener('offline', () => toast(t('offline')));
       if (d && !d.deletedAt) history.replaceState(null, '', '#/read/' + d.id);
     } catch {}
   }
+  initBounce();
+  // Касание заголовка экрана — плавно наверх (как касание строки состояния на iPhone)
+  document.addEventListener('click', (e) => {
+    if (e.target.closest?.('.lib-bar h1') && !e.target.closest('button, a, input') && window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
   await route({ animate: true });
   // Профиль: обновляем с сервера и синхронизируем облако в фоне
   if (cachedMe()) refreshMe().then((me) => { if (me && settings.cloudSync) scheduleSync(3000); });

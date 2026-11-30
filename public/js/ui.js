@@ -159,7 +159,10 @@ function enableDragToClose(dlg, panel, grabber, close) {
     if (e.touches.length !== 1 || isControl(e.target)) { g = null; return; }
     const t = e.touches[0];
     const handle = grabber.contains(e.target) || !!e.target.closest('.sheet-title');
-    g = { y0: t.clientY, x0: t.clientX, t0: performance.now(), lastY: t.clientY, lastT: performance.now(), v: 0, handle, drag: false, top: panel.scrollTop <= 0 };
+    // «В самом верху» — и сам лист, и список внутри него, по которому ведут пальцем
+    let top = panel.scrollTop <= 0;
+    for (let el = e.target; top && el && el !== panel; el = el.parentElement) if (el.scrollTop > 0) top = false;
+    g = { y0: t.clientY, x0: t.clientX, t0: performance.now(), lastY: t.clientY, lastT: performance.now(), v: 0, handle, drag: false, top };
   }, { passive: true });
 
   panel.addEventListener('touchmove', (e) => {

@@ -6,6 +6,7 @@ import { api, cachedMe, errorText } from './api.js';
 import { avatarEl } from './auth.js';
 import { bookSheet, ago } from './portal.js';
 import { AT } from './admin-i18n.js';
+import { setRefresh } from './bounce.js';
 
 const a = (key, vars = {}) => String((AT[lang] || AT.en)[key] ?? AT.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
 const FOREVER = 4102444800;
@@ -94,11 +95,15 @@ export function renderAdmin(root, ctx, { sub = '' } = {}) {
     if (location.hash !== '#/admin/' + k) history.replaceState(history.state, '', '#/admin/' + k);
     paint(state);
   }
-  function paint(state) {
-    window.scrollTo(0, 0);
-    fill(main, VIEWS[tab](env, state || {}));
+  let lastState = {};
+  function paint(state, keepScroll = false) {
+    if (!keepScroll) window.scrollTo(0, 0);
+    lastState = state || {};
+    fill(main, VIEWS[tab](env, lastState));
   }
   paint();
+  // Потянуть вниз — перезагрузить текущую вкладку
+  setRefresh(main, () => new Promise((r) => { paint(lastState, true); setTimeout(r, 500); }));
   return { cleanup: () => { alive = false; }, onSub: (s) => { if (TABS.some(([k]) => k === s) && s !== tab) pick(s); } };
 }
 

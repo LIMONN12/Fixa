@@ -974,3 +974,19 @@ button.chip.mini:disabled { opacity: 1; }
 .bs-none { display: grid; gap: 4px; justify-items: center; text-align: center; padding: 34px 10px; }
 .bs-none p, .bs-hint { margin: 0; }
 .bs-hint { padding: 30px 10px; }
+
+/* ---------- «Резинка» на краях прокрутки и «потянуть, чтобы обновить» ---------- */
+.sheet-panel, .bs-out, .ob-stage, .st-stage { overscroll-behavior: none; }
+.gchips, .feat-row, .adm-tabs, .car-track { overscroll-behavior-x: none; }
+.fx-bounce > * { translate: var(--bx, 0px) var(--by, 0px); will-change: translate; }
+.sheet-panel.fx-bounce > .grabber-zone { translate: none; }
+.lib-main { position: relative; }
+.ptr { --p: 0; position: absolute; left: 50%; top: -46px; width: 36px; height: 36px; margin-left: -18px; display: grid; place-items: center; border-radius: 50%; background: var(--surface); box-shadow: 0 4px 14px rgb(0 0 0 / .14), 0 0 0 1px var(--border); opacity: var(--p); transform: scale(calc(.55 + .45 * var(--p))); pointer-events: none; z-index: 1; }
+.ptr span { width: 17px; height: 17px; border-radius: 50%; border: 2.5px solid var(--surface-2); border-top-color: var(--muted); transform: rotate(calc(var(--p) * 300deg)); transition: border-color .15s; }
+.ptr.ready span { border-top-color: var(--accent); border-right-color: var(--accent); }
+.ptr.busy span { animation: spin .7s linear infinite; }
+
+/* Длинные списки: строки за пределами экрана браузер не отрисовывает, пока до них не долистали */
+.pcard, .bs-hit, .adm-row, .adm-log, .cmt, .mod-item { content-visibility: auto; contain-intrinsic-size: auto 92px; }
+.lib-bar h1 { cursor: default; }
+.reader { overscroll-behavior: none; }

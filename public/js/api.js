@@ -24,6 +24,11 @@ export function cachedMe() {
   try { const s = localStorage.getItem('fixa.me'); return s ? JSON.parse(s) : null; } catch { return null; }
 }
 
+// Подписка на изменения в портале (публикация, лайк, правка, модерация) — чтобы сбрасывать сохранённые списки
+const mutateListeners = new Set();
+export const onMutate = (fn) => (mutateListeners.add(fn), () => mutateListeners.delete(fn));
+const MUTATES = /^\/api\/(books|comments|users|admin|auth|me$)/;
+
 export async function api(path, { method = 'GET', body, headers = {}, raw = false, keepalive = false } = {}) {
   const h = { ...headers };
   if (method !== 'GET') h['X-Fixa'] = '1';
@@ -38,6 +43,7 @@ export async function api(path, { method = 'GET', body, headers = {}, raw = fals
   } catch {
     throw new ApiError(0, 'offline');
   }
+  if (method !== 'GET' && res.ok && MUTATES.test(path)) mutateListeners.forEach((fn) => { try { fn(path); } catch {} });
   if (raw && res.ok) return res;
   let data = null;
   try { data = await res.json(); } catch {}

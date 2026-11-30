@@ -1,13 +1,14 @@
 // Портал: общая библиотека, страницы книг, профили, публикация, жалобы, модерация и облако
 import { h, icon, sheet, toast, toastAction, haptic, confirmSheet, debounce, stagger, fill, leaveSheetRoute } from './ui.js';
 import { t, nf, fmtDuration, lang } from './i18n.js';
-import { api, cachedMe, refreshMe, setMe, onAuth, errorText } from './api.js';
+import { api, cachedMe, refreshMe, setMe, onAuth, onMutate, errorText } from './api.js';
 import { authSheet, avatarEl, editProfileSheet, addPasskeySheet, adminClaimSheet } from './auth.js';
 import { coverEl } from './covers.js';
 import { settings, setSetting } from './settings.js';
 import { listDocs } from './db.js';
 import { publishDoc, fetchBook, localByCloudId, syncNow, restoreMissing, cloudState, onCloud, compressionSupported } from './cloud.js';
 import { CONFIG } from './config.js';
+import { setRefresh } from './bounce.js';
 
 export const GENRES = ['fiction', 'classics', 'fantasy', 'scifi', 'detective', 'romance', 'adventure', 'nonfiction', 'science', 'history', 'psychology', 'business', 'education', 'kids', 'poetry', 'other'];
 const LANG_NAMES = { en: 'English', ru: 'Русский', uk: 'Українська', de: 'Deutsch', fr: 'Français', es: 'Español', pl: 'Polski', ro: 'Română' };
@@ -71,6 +72,11 @@ function shareLink(b) {
 
 // ---------------- Каталог ----------------
 const SORTS = [['new', 'sortNew'], ['trend', 'sortTrend'], ['top', 'sortBest'], ['feed', 'sortFeed']];
+// Первая страница каталога по каждому запросу — в памяти до закрытия приложения; при входе и выходе сбрасывается
+const listCache = new Map();
+let cacheFor;
+onAuth((me) => { const id = me?.id || ''; if (id !== cacheFor) { cacheFor = id; listCache.clear(); } });
+onMutate(() => listCache.clear()); // что-то изменили в портале — в следующий раз каталог берётся с сервера
 const store = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} };
 const stored = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 
@@ -134,9 +140,11 @@ export function renderPortal(root, ctx, { sub = '', animate = false } = {}) {
     bellSlot,
     h('button', { class: 'icon-btn tinted', 'aria-label': t('publish'), onClick: () => pickToPublish(ctx) }, icon('upload')),
     meButton(ctx));
-  const page = h('div', { class: 'page portal' }, header,
-    h('main', { class: 'lib-main' }, h('label', { class: 'search' }, icon('search', 18), input), seg, chips, top, state, list, more), ctx.tabBar('portal'));
+  const main = h('main', { class: 'lib-main' }, h('label', { class: 'search' }, icon('search', 18), input), seg, chips, top, state, list, more);
+  const page = h('div', { class: 'page portal' }, header, main, ctx.tabBar('portal'));
   fill(root, page);
+  // Потянуть вниз — обновить каталог и счётчик уведомлений (карточки на месте, пока идёт загрузка)
+  setRefresh(main, () => Promise.all([load(true, true), cachedMe() ? refreshMe() : null]));
   const offAuth = onAuth(() => fill(bellSlot, bellButton(ctx)));
   if (cachedMe()) refreshMe();
 
@@ -156,35 +164,63 @@ export function renderPortal(root, ctx, { sub = '', animate = false } = {}) {
         pcover(b, 'cover-feat'), h('strong', { text: b.title }), h('small', { class: 'muted', text: b.author || b.owner?.name || '' })))));
   }
 
-  async function load(reset) {
+  const pathFor = (off) => `/api/books?sort=${sort}&offset=${off}&q=${encodeURIComponent(q)}${genre ? '&genre=' + genre : ''}${blang ? '&lang=' + blang : ''}`;
+
+  function show(d, reset) {
+    if (reset) { fill(list, ); fill(state, ); fill(top, noticeEl(d.site), sort === 'feed' ? null : featuredEl(d.featured)); }
+    const cards = d.books.map((b) => bookCard(b, (x) => ctx.go('#/portal/b/' + x.id)));
+    list.append(...cards);
+    if (reset && animate) { stagger(cards, 10); animate = false; }
+    offset = d.next ?? offset;
+    more.hidden = d.next == null;
+    more.disabled = false;
+    if (!list.children.length) {
+      const plain = !q && !genre && !blang;
+      fill(state, sort === 'feed'
+        ? h('div', { class: 'pstate' }, h('div', { class: 'empty-ic' }, icon('users', 36)), h('h2', { text: t('feedEmpty') }), h('p', { class: 'muted', text: t('feedEmptyText') }))
+        : h('div', { class: 'pstate' },
+          h('div', { class: 'empty-ic' }, icon('globe', 36)),
+          h('h2', { text: plain && sort !== 'trend' ? t('portalEmpty') : t('portalNothing') }),
+          plain ? h('p', { class: 'muted', text: t('portalEmptyText') }) : null,
+          plain ? h('button', { class: 'btn primary', onClick: () => pickToPublish(ctx) }, icon('upload', 18), t('publishFirst')) : null));
+    }
+  }
+
+  /**
+   * reset — с первой страницы; quiet — не показывать заглушки и не брать из памяти (обновление).
+   * Первая страница каждого запроса помнится пару минут: при возврате на вкладку каталог виден сразу,
+   * а если копии больше 15 секунд — тихо обновляется.
+   */
+  async function load(reset, quiet = false) {
     const my = ++seq;
-    if (reset) { offset = 0; fill(state, ); fill(list, ...Array.from({ length: 5 }, skeleton)); more.hidden = true; }
+    if (reset) offset = 0;
+    const path = pathFor(offset);
+    let shown = false;
+    if (reset && !quiet) {
+      const hit = listCache.get(path);
+      if (hit && Date.now() - hit.t < 120000) {
+        show(hit.d, true);
+        if (Date.now() - hit.t < 15000) return;
+        shown = true;
+      } else { fill(state, ); fill(list, ...Array.from({ length: 5 }, skeleton)); more.hidden = true; }
+    }
     more.disabled = true;
     try {
-      const d = await api(`/api/books?sort=${sort}&offset=${offset}&q=${encodeURIComponent(q)}${genre ? '&genre=' + genre : ''}${blang ? '&lang=' + blang : ''}`);
+      const d = await api(path);
       if (my !== seq) return;
-      if (reset) { fill(list, ); fill(top, noticeEl(d.site), sort === 'feed' ? null : featuredEl(d.featured)); }
-      const cards = d.books.map((b) => bookCard(b, (x) => ctx.go('#/portal/b/' + x.id)));
-      list.append(...cards);
-      if (reset && animate) { stagger(cards, 10); animate = false; }
-      offset = d.next ?? offset;
-      more.hidden = d.next == null;
-      more.disabled = false;
-      if (!list.children.length) {
-        const plain = !q && !genre && !blang;
-        fill(state, sort === 'feed'
-          ? h('div', { class: 'pstate' }, h('div', { class: 'empty-ic' }, icon('users', 36)), h('h2', { text: t('feedEmpty') }), h('p', { class: 'muted', text: t('feedEmptyText') }))
-          : h('div', { class: 'pstate' },
-            h('div', { class: 'empty-ic' }, icon('globe', 36)),
-            h('h2', { text: plain && sort !== 'trend' ? t('portalEmpty') : t('portalNothing') }),
-            plain ? h('p', { class: 'muted', text: t('portalEmptyText') }) : null,
-            plain ? h('button', { class: 'btn primary', onClick: () => pickToPublish(ctx) }, icon('upload', 18), t('publishFirst')) : null));
+      if (reset) {
+        listCache.set(path, { t: Date.now(), d });
+        if (listCache.size > 16) listCache.delete(listCache.keys().next().value);
       }
+      show(d, reset);
     } catch (e) {
       if (my !== seq) return;
+      more.disabled = false;
+      if (e.code === 'auth_required' && sort === 'feed') { setSort('new'); return; }
+      // Уже есть что показать (копия из памяти или прежний список) — не заменяем его ошибкой
+      if (shown || (quiet && list.children.length)) { if (quiet && !shown) toast(errorText(e)); return; }
       fill(list, );
       more.hidden = true;
-      if (e.code === 'auth_required' && sort === 'feed') { setSort('new'); return; }
       fill(state, stateEl(e, () => load(true)));
     }
   }
@@ -195,7 +231,7 @@ export function renderPortal(root, ctx, { sub = '', animate = false } = {}) {
     if (s.startsWith('b/')) {
       open?.close();
       open = bookSheet(s.slice(2), ctx, {
-        onChange: () => load(true),
+        onChange: () => load(true, true),
         onClose: () => { if (location.hash.startsWith('#/portal/b/')) leaveSheetRoute('#/portal'); },
       });
     } else open?.close();
@@ -549,7 +585,9 @@ export function renderUser(root, ctx, handle) {
     main, ctx.tabBar('portal'));
   fill(root, page);
   let alive = true;
-  (async function load() {
+  setRefresh(main, () => load());
+  load();
+  async function load() {
     try {
       const d = await api('/api/users/' + encodeURIComponent(handle));
       if (!alive) return;
@@ -573,7 +611,7 @@ export function renderUser(root, ctx, handle) {
         booksList(d.books, ctx, t('booksTitle')) || h('p', { class: 'muted center', text: t('noBooksYet') }));
       stagger(main.querySelectorAll('.profile-head > *, .pcard'), 12);
     } catch (e) { if (alive) fill(main, stateEl(e, load)); }
-  })();
+  }
   return { cleanup: () => { alive = false; } };
 }
 
@@ -662,6 +700,7 @@ export function renderMe(root, ctx, { animate = false } = {}) {
   }
 
   paint();
+  setRefresh(main, async () => { await refreshMe(); if (alive && cachedMe()) syncNow(); });
   refreshMe().then(() => { if (alive) { paint(); if (cachedMe()) syncNow(); } });
   return { cleanup: () => { alive = false; offAuth(); offCloud(); } };
 }
