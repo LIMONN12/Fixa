@@ -66,3 +66,9 @@ test('fetch: редиректы, размер, тип, лимит частоты
     assert.equal(last.status, 429);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test('импорт по ссылке не загружает свой же сайт', () => {
+  assert.throws(() => checkUrl('https://fixareading.com/api/books', ['fixareading.com']), /Host not allowed/);
+  assert.throws(() => checkUrl('https://www.fixareading.com/', ['fixareading.com']), /Host not allowed/);
+  assert.doesNotThrow(() => checkUrl('https://example.com/fixareading.com', ['fixareading.com']));
+});

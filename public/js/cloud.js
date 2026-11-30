@@ -159,7 +159,7 @@ export async function syncNow({ upload = settings.cloudSync } = {}) {
         const fresh = await getDoc(d.id);
         if (!fresh || fresh.cloudId || fresh.deletedAt || inFlight.has(d.id)) { cloudState.done++; continue; }
         try { await uploadDoc(fresh); }
-        catch (e) { if (e.code === 'quota' || e.code === 'offline' || e.code === 'unsupported') { cloudState.error = e.code; break; } }
+        catch (e) { if (e.code === 'quota' || e.code === 'server_full' || e.code === 'rate_limited' || e.code === 'offline' || e.code === 'unsupported') { cloudState.error = e.code; break; } }
         cloudState.done++;
         emit();
       }

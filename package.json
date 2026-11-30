@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "keys": "node tools/genkeys.mjs",
     "dev": "node tests/devserver.mjs",
-    "test": "node --test tests/server.test.mjs tests/portal.test.mjs && node tests/e2e.mjs && node tests/e2e-portal.mjs && node tests/e2e-move.mjs",
-    "deploy": "npx wrangler pages deploy public --project-name fixa"
+    "test": "node --test tests/server.test.mjs tests/portal.test.mjs && node tests/e2e.mjs && node tests/e2e-portal.mjs && node tests/e2e-move.mjs && node tests/e2e-android.mjs",
+    "perf": "node tools/perf.mjs",
+    "screenshots": "node tools/screenshots.mjs"
   }
 }

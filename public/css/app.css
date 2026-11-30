@@ -1,3 +1,7 @@
+/* Свои шрифты для читалки там, где нет системных (Android, Windows): загружаются, только если выбраны */
+@font-face { font-family: 'Fixa Lora'; src: url(/fonts/lora.woff) format('woff'); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: 'Fixa Bitter'; src: url(/fonts/bitter.woff) format('woff'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Fixa Montserrat'; src: url(/fonts/montserrat.woff) format('woff'); font-weight: 100 900; font-display: swap; }
 /* Fixa — стили. Только системные шрифты, без внешних ресурсов. */
 :root {
   --accent: #ff614a; --accent-2: #7c3aed; --accent-rgb: 255 97 74;
@@ -158,7 +162,7 @@ a { color: var(--accent); }
 dialog.sheet { margin: 0; padding: 0; border: 0; max-width: none; max-height: none; width: 100%; height: 100%; background: transparent; display: flex; align-items: flex-end; justify-content: center; }
 dialog.sheet::backdrop { background: rgb(0 0 0 / .4); animation: fade .2s; opacity: var(--bd, 1); }
 dialog.sheet.closing-drag::backdrop { opacity: 0; transition: opacity .22s; }
-.sheet-panel { width: 100%; max-width: 560px; max-height: 92vh; overflow-y: auto; overscroll-behavior: contain; will-change: transform; background: var(--surface); color: var(--text); border-radius: 26px 26px 0 0; padding: 8px 20px calc(22px + var(--safe-b)); animation: up .28s cubic-bezier(.2,.8,.2,1); }
+.sheet-panel { width: 100%; max-width: 560px; max-height: 92vh; max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain; will-change: transform; background: var(--surface); color: var(--text); border-radius: 26px 26px 0 0; padding: 8px 20px calc(22px + var(--safe-b)); animation: up .28s cubic-bezier(.2,.8,.2,1); }
 dialog.sheet.tall .sheet-panel { min-height: 60vh; }
 dialog.sheet.closing .sheet-panel { animation: down .18s ease-in forwards; }
 dialog.sheet.closing::backdrop { opacity: 0; transition: opacity .18s; }
@@ -754,3 +758,22 @@ dialog.sheet.peek .sheet-panel { max-height: 58vh; box-shadow: 0 -10px 40px rgb(
 .move .btn.big + .btn.big { margin-top: 8px; }
 .move a.btn { text-decoration: none; }
 .support-mail { margin-top: 14px; text-align: center; }
+
+/* Клавиатура открыта (поле ввода в фокусе): нижняя панель и кнопка «Добавить» не перекрывают текст — особенно на Android */
+body:has(:is(input:not([type=checkbox], [type=radio], [type=range], [type=file]), textarea):focus) :is(.tabbar, .library .fab) { visibility: hidden; }
+
+/* Онбординг: выбор языка и установка */
+.ob-langs { display: grid; gap: 10px; margin-top: 4px; }
+.ob-lang { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 58px; padding: 0 18px; border-radius: 16px; background: var(--surface-2); color: var(--text); font: 600 18px/1.2 var(--ui-font); text-align: left; border: 2px solid transparent; transition: border-color .2s, background-color .2s, transform .12s; }
+.ob-lang:active { transform: scale(.98); }
+.ob-lang.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+.ob-lang .ic { color: var(--accent); }
+.inst { display: grid; gap: 12px; }
+.inst-steps { list-style: none; margin: 0; padding: 14px; display: grid; gap: 12px; border-radius: 18px; background: var(--surface-2); }
+.inst-steps li { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 12px; font-weight: 500; line-height: 1.35; }
+.inst-num { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font: 700 14px/1 var(--ui-font); }
+.inst-ic { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: var(--surface); color: var(--accent); }
+.inst-ic .rot90 { transform: rotate(90deg); }
+.inst-or { margin: 4px 0 -4px; }
+.inst-sheet .inst { margin-top: 8px; }
+.app-badge.stroke .ic { fill: none; stroke: currentColor; stroke-width: 2.2; }

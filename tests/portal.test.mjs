@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync, gunzipSync } from 'node:zlib';
+import { randomBytes } from 'node:crypto';
 import worker from '../worker.js';
 import { createD1 } from './d1shim.mjs';
 import { softAuthenticator } from './softauthn.mjs';
@@ -218,12 +219,17 @@ test('загрузка: только gzip, лимит места, лимит р�
   assert.equal((await upload(cl, 'Не книга', {}, new TextEncoder().encode('<html>phishing</html>'.repeat(5)))).status, 400);
   assert.equal((await upload(cl, '')).status, 400);
   assert.equal((await client(env).call('POST', '/api/books', bookBytes('x'), { 'X-Fixa-Meta': 'e30' })).status, 401);
-  const big = new Uint8Array(1.2 * 1024 * 1024); big[0] = 0x1f; big[1] = 0x8b;
+  // Сжатый текст книги в нашем формате, но любой нужной длины (случайный текст почти не сжимается)
+  const randomBook = (n) => gzipSync(Buffer.from(JSON.stringify({ v: 1, title: 'Большая', author: '', chapters: [{ title: '', paras: [randomBytes(n).toString('base64')] }] })));
+  // Gzip без нашего формата внутри — отклоняется
+  assert.equal((await upload(cl, 'Чужой файл', {}, gzipSync(Buffer.from('MZ\x90\x00 not a book at all, just some binary payload')))).status, 400);
+  const big = randomBook(1.0 * 1024 * 1024);
   assert.equal((await upload(cl, 'Большая', {}, big)).status, 413);
   // Книга больше одного куска БД собирается обратно целиком
   const env2 = newEnv();
   const u2 = await user(env2, 'misha');
-  const multi = new Uint8Array(2.5 * 1000 * 1000).map((_, i) => (i * 7) & 255); multi[0] = 0x1f; multi[1] = 0x8b;
+  const multi = new Uint8Array(randomBook(2.3 * 1000 * 1000));
+  assert.ok(multi.length > 2 * 1000 * 1000, 'три куска');
   const r = await upload(u2.cl, 'Три куска', {}, multi);
   assert.equal(r.status, 201);
   const got = await u2.cl.call('GET', `/api/books/${r.data.book.id}/content`);
@@ -287,7 +293,8 @@ test('перенос на новый адрес: код, библиотека и
   const anon = client(env);
   const bad = await anon.call('POST', '/api/transfer', new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]));
   assert.equal(bad.status, 400);
-  const anonUp = await anon.call('POST', '/api/transfer', gzipSync(Buffer.from('{}')));
+  assert.equal((await anon.call('POST', '/api/transfer', gzipSync(Buffer.from('{}')))).status, 400); // не наш формат
+  const anonUp = await anon.call('POST', '/api/transfer', gzipSync(Buffer.from('{"app":"fixa","v":1,"books":[]}')));
   assert.equal(anonUp.status, 201);
   assert.equal(anonUp.data.withProfile, false);
 });
@@ -313,4 +320,38 @@ test('статистика и достижения хранятся в проф�
   assert.ok(got.data.updated > 0);
   assert.equal((await cl.call('DELETE', '/api/me')).status, 200);
   assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM user_stats').get().n, 0);
+});
+
+test('перенос нельзя создать на основном адресе; общий потолок места', async () => {
+  const env = newEnv({ STORAGE_CAP_MB: '20' });
+  const body = gzipSync(Buffer.from('{"app":"fixa","v":1,"books":[]}'));
+  const main = await worker.fetch(new Request('https://fixareading.com/api/transfer', { method: 'POST', headers: { 'X-Fixa': '1', Origin: 'https://fixareading.com', 'CF-Connecting-IP': '9.9.9.9' }, body }), env, { waitUntil() {} });
+  assert.equal(main.status, 403);
+  // Почти полная база: новая книга не влезает в общий потолок
+  env.DB.raw.prepare("INSERT INTO books (id, owner, title, size, chunks, visibility, created, updated) VALUES ('fillerbook1', 'x', 't', 20971500, 0, 'private', 0, 0)").run();
+  const { cl } = await user(env, 'olga');
+  const r = await upload(cl, 'Не влезет');
+  assert.equal(r.status, 507);
+  assert.equal(r.data.error, 'server_full');
+});
+
+test('соль для хэшей IP создаётся сама и не меняется', async () => {
+  const env = newEnv();
+  await client(env).call('GET', '/api/books');
+  const s1 = env.DB.raw.prepare("SELECT v FROM meta WHERE k = 'ip_salt'").get().v;
+  assert.ok(s1 && s1.length >= 24);
+  await client(env).call('GET', '/api/books');
+  assert.equal(env.DB.raw.prepare("SELECT COUNT(*) AS n FROM meta WHERE k = 'ip_salt'").get().n, 1);
+  assert.equal(env.DB.raw.prepare("SELECT v FROM meta WHERE k = 'ip_salt'").get().v, s1);
+});
+
+test('каталог: смещение ограничено, поток запросов с одного адреса режется', async () => {
+  const env = newEnv();
+  const r = await client(env).call('GET', '/api/books?offset=999999');
+  assert.equal(r.status, 200);
+  assert.equal(r.data.next, null);
+  const cl = client(env, '7.7.7.7');
+  let last = 0;
+  for (let i = 0; i < 260; i++) last = (await cl.call('GET', '/api/portal/status')).status;
+  assert.equal(last, 429);
 });

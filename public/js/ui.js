@@ -1,5 +1,6 @@
 // Маленький безопасный DOM-хелпер: текст всегда через textContent, HTML-строки не используются.
 import { retint } from './look.js';
+import { settings } from './settings.js';
 
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -28,6 +29,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 // Иконки — фиксированные пути, не пользовательские данные
 const ICONS = {
   plus: 'M12 5v14M5 12h14',
+  menu: 'M4 6.5h16M4 12h16M4 17.5h16',
+  addSquare: 'M5 3.5h14a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5ZM12 8v8M8 12h8',
   gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z',
   back: 'M15 18l-6-6 6-6',
   close: 'M18 6 6 18M6 6l12 12',
@@ -87,6 +90,16 @@ export function icon(name, size = 22) {
   path.setAttribute('d', ICONS[name] || '');
   svg.append(path);
   return svg;
+}
+
+/**
+ * Закрытие листа, у которого есть свой адрес (#/settings, #/stats, #/portal/b/…).
+ * Если лист открыли внутри приложения — шаг назад по истории (иначе на Android кнопка «Назад»
+ * потом «ничего не делает»), если пришли по прямой ссылке — просто заменить адрес.
+ */
+export function leaveSheetRoute(fallback) {
+  if (history.state?.fxSheet === location.hash) history.back();
+  else history.replaceState(null, '', fallback);
 }
 
 /** Нижний лист (bottom sheet) на базе <dialog> */
@@ -215,7 +228,7 @@ export function toast(msg, ms = 2600) {
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
-export function haptic(ms = 8) { try { navigator.vibrate?.(ms); } catch {} }
+export function haptic(ms = 8) { if (settings.haptics === false) return; try { navigator.vibrate?.(ms); } catch {} }
 
 export function debounce(fn, ms) {
   let t;

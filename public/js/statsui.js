@@ -1,5 +1,5 @@
 // Экран статистики и карточка цели дня в библиотеке
-import { h, icon, sheet, haptic, toast } from './ui.js';
+import { h, icon, sheet, haptic, toast, leaveSheetRoute } from './ui.js';
 import { t, nf, pl, fmtDuration, lang } from './i18n.js';
 import { stats, today, streak, totals, lastDays, setGoal, BADGES, lastTest, onStats } from './stats.js';
 import { statsCard, prepare, shareFile } from './share.js';
@@ -131,7 +131,7 @@ export function statsSheet(ctx) {
       h('p', { class: 'muted small center', text: tot.ms < 60000 ? t('noReadingYet') : t('statsPrivacy') }));
   };
   const off = onStats((type) => { if (type === 'change') paint(); });
-  const s0 = sheet(body, { tall: true, label: t('statsTitle'), onClose: () => { off(); if (location.hash === '#/stats') history.replaceState(null, '', '#/'); } });
+  const s0 = sheet(body, { tall: true, label: t('statsTitle'), onClose: () => { off(); if (location.hash === '#/stats') leaveSheetRoute('#/'); } });
   paint();
   return s0;
 }

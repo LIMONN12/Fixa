@@ -1,5 +1,5 @@
 // Портал: общая библиотека, страницы книг, профили, публикация, жалобы, модерация и облако
-import { h, icon, sheet, toast, toastAction, haptic, confirmSheet, debounce, stagger, fill } from './ui.js';
+import { h, icon, sheet, toast, toastAction, haptic, confirmSheet, debounce, stagger, fill, leaveSheetRoute } from './ui.js';
 import { t, nf, fmtDuration, lang } from './i18n.js';
 import { api, cachedMe, refreshMe, setMe, onAuth, errorText } from './api.js';
 import { authSheet, avatarEl, editProfileSheet, addPasskeySheet, adminClaimSheet } from './auth.js';
@@ -123,7 +123,7 @@ export function renderPortal(root, ctx, { sub = '', animate = false } = {}) {
       open?.close();
       open = bookSheet(s.slice(2), ctx, {
         onChange: () => load(true),
-        onClose: () => { if (location.hash.startsWith('#/portal/b/')) history.replaceState(null, '', '#/portal'); },
+        onClose: () => { if (location.hash.startsWith('#/portal/b/')) leaveSheetRoute('#/portal'); },
       });
     } else open?.close();
   }

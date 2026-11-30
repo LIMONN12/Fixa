@@ -36,12 +36,14 @@ Fixa выделяет жирным начало каждого слова, чт�
 ## Портал и облако (Cloudflare D1)
 - База `fixa-portal` создаётся автоматически при деплое (привязка `DB` в `wrangler.jsonc`), таблицы — при первом запросе.
 - **Модерация:** в Cloudflare → Workers → fixa → Settings → Variables and Secrets добавьте секрет `ADMIN_TOKEN` (длинная случайная строка). Затем в приложении: Профиль → «Ключ администратора».
-- **Место в облаке:** по умолчанию 100 МБ на профиль; поменять — переменная `QUOTA_MB`. Бесплатный план D1 — до 500 МБ на базу; при росте перейдите на Workers Paid (10 ГБ) или вынесите книги в R2.
+- **Место в облаке:** по умолчанию 50 МБ на профиль (переменная `QUOTA_MB`). Общий потолок для всех книг и переносов — 400 МБ (`STORAGE_CAP_MB`): бесплатная база D1 — 500 МБ, остаток нужен профилям и служебным таблицам. Когда потолок достигнут, новые книги остаются на устройствах, портал работает. При росте — Workers Paid (база до 10 ГБ) и большие значения переменных.
+- **Соль для хэшей IP** создаётся автоматически и хранится в базе (таблица `meta`); можно задать свою секретом `IP_SALT`.
+- **Основной адрес** — `fixareading.com` (`homeHost` в `config.js`, на сервере — `HOME_HOST`, по умолчанию тот же). Со старого `*.workers.dev` приложение предлагает перенести библиотеку кодом.
 - Жалобы: 3 разные жалобы скрывают книгу до решения модератора. Правообладатели пишут на `supportEmail` из `config.js`.
 
 ## Настройки
 `public/js/config.js`:
-- `patreonUrl` — ссылка на Patreon (сейчас стоит пример);
+- `patreonUrl` — страница Patreon;
 - `supportEmail` — почта поддержки;
 - `supportReminderDays` — как часто показывать напоминание о поддержке. Сейчас не чаще раза в 7 дней, не в первые сутки, после дочитанного текста или на каждом 6-м запуске.
 
@@ -52,6 +54,9 @@ public/            сайт: index.html, sw.js (офлайн), manifest, _header
   js/pager.js      постраничный режим и анимации перелистывания
   js/appearance.js панель оформления
   js/support.js    Patreon и напоминания
+  js/install.js    установка: кнопка браузера и инструкции для iOS Safari и Android
+  js/move.js       перенос библиотеки со старого адреса
+  fonts/           Lora, Bitter, Montserrat (OFL) — для Android, где нет Georgia/Charter/Avenir
   js/stats.js      учёт времени, цели, серии, достижения (только localStorage)
   js/statsui.js    экран статистики и карточка цели в библиотеке
   js/speedtest.js  тест скорости чтения
@@ -74,7 +79,11 @@ tests/             тесты сервера и сквозные тесты в C
 node --test tests/server.test.mjs tests/portal.test.mjs   # сервер и API портала
 node tests/e2e.mjs                  # 39 сценариев в Chrome (Playwright)
 node tests/e2e-portal.mjs           # 13 сценариев: passkey, портал, облако, автопрокрутка, сохранность
+node tests/e2e-move.mjs             # перенос со старого адреса
+node tests/e2e-android.mjs          # Android и iPhone: онбординг, установка, 360 px, шрифты, «Назад»
+npm run perf                        # плавность анимаций при замедленном процессоре
+npm run screenshots                 # скриншоты для манифеста (окно установки на Android)
 ```
 
 ## Рекомендация по безопасности
-Включите в Cloudflare правило **Security → WAF → Rate limiting**: «URI Path equals `/api/fetch`», не больше 10 запросов в минуту с одного IP.
+В Cloudflare для домена fixareading.com: **Security → WAF → Rate limiting rules → Create rule**: «URI Path starts with `/api/`», считать по IP, больше 50 запросов за 10 секунд → **Block** на 10 секунд (на бесплатном плане доступно одно такое правило). Подробности — в `SECURITY.md`.

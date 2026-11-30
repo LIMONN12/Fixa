@@ -1,12 +1,12 @@
 // Service worker: офлайн-режим. Кэшируются только файлы приложения с нашего домена.
 // ⚠️ Меняйте версию при каждом обновлении сайта — так пользователи получат свежие файлы
-const VERSION = 'fixa-v1.4.3';
+const VERSION = 'fixa-v1.5.0';
 const SHELL = [
   '/', '/index.html', '/manifest.webmanifest', '/css/app.css',
   '/js/app.js', '/js/ui.js', '/js/i18n.js', '/js/bionic.js', '/js/settings.js', '/js/db.js',
   '/js/config.js', '/js/reader.js', '/js/pager.js', '/js/look.js', '/js/support.js', '/js/covers.js', '/js/views.js', '/js/flow.js', '/js/appearance.js',
   '/js/stats.js', '/js/statsui.js', '/js/celebrate.js', '/js/share.js', '/js/speedtest.js',
-  '/js/api.js', '/js/auth.js', '/js/portal.js', '/js/cloud.js', '/js/backup.js', '/js/bytes.js', '/js/positions.js', '/js/move.js',
+  '/js/api.js', '/js/auth.js', '/js/portal.js', '/js/cloud.js', '/js/backup.js', '/js/bytes.js', '/js/positions.js', '/js/move.js', '/js/install.js',
   '/js/importers/index.js', '/js/importers/zip.js', '/js/importers/extract.js', '/js/importers/epub.js',
   '/js/importers/fb2.js', '/js/importers/docx.js', '/js/importers/pdf.js',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/favicon.svg', '/icons/apple-touch-icon.png',
@@ -30,12 +30,20 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return; // чужие адреса — напрямую в сеть
   if (url.pathname.startsWith('/api/')) return;     // API никогда не кэшируем
 
-  // Навигация: сначала сеть (свежая версия), офлайн — из кэша
+  // Навигация: сначала сеть (свежая версия). Без сети — из кэша; при очень медленной сети
+  // через 3 секунды открываем сохранённую версию, а сеть тем временем обновит кэш
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then((res) => {
-      if (res.ok && url.pathname === '/') caches.open(VERSION).then((c) => c.put('/index.html', res.clone()));
+    const app = url.pathname === '/' || url.pathname === '/index.html';
+    const net = fetch(req).then((res) => {
+      if (res.ok && app) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put('/index.html', copy)); }
       return res;
-    }).catch(async () => (await caches.match('/index.html')) || Response.error()));
+    });
+    e.waitUntil(net.catch(() => {}));
+    e.respondWith((async () => {
+      const cached = await caches.match(app ? '/index.html' : req);
+      if (!cached) return net.catch(() => Response.error());
+      return Promise.race([net.catch(() => cached), new Promise((r) => setTimeout(() => r(cached), 3000))]);
+    })());
     return;
   }
 

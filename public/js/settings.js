@@ -2,6 +2,8 @@ const KEY = 'fixa.settings';
 export const DEFAULTS = {
   // Выделение
   bionic: true, fixation: 0.45, dimRest: 0.25, weight: 700,
+  // Отклик вибрацией (работает на Android; на iPhone браузеру вибрация недоступна)
+  haptics: true,
   // Текст
   font: 'serif', fontSize: 19, lineHeight: 1.6, letterSpacing: 0, wordSpacing: 0, paraSpacing: 0.9,
   align: 'justify', hyphens: true, margins: 'normal',
@@ -27,14 +29,16 @@ export const THEMES = {
 
 // Шрифты: на iPhone и Mac — системные книжные шрифты Apple, на Android/Windows — ближайшие замены
 export const FONTS = {
-  serif: { label: 'New York', css: 'ui-serif, "New York", "Iowan Old Style", Georgia, "Times New Roman", serif' },
-  sans: { label: 'San Francisco', css: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' },
-  georgia: { label: 'Georgia', css: 'Georgia, "Droid Serif", "Noto Serif", serif' },
-  charter: { label: 'Charter', css: 'Charter, "Bitstream Charter", "Sitka Text", Cambria, "Noto Serif", serif' },
-  palatino: { label: 'Palatino', css: 'Palatino, "Palatino Linotype", "Book Antiqua", "URW Palladio L", serif' },
-  avenir: { label: 'Avenir', css: '"Avenir Next", Avenir, "Segoe UI", "Helvetica Neue", Roboto, sans-serif' },
-  rounded: { label: 'Rounded', css: 'ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, sans-serif' },
-  mono: { label: 'Mono', css: 'ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace' },
+  // android — как шрифт называется там, где системного нет и подгружается свой (Lora, Bitter, Montserrat из /fonts);
+  // appleOnly — на Android такого шрифта нет и замены с кириллицей тоже, пункт там не показываем
+  serif: { label: 'New York', android: 'Noto Serif', css: 'ui-serif, "New York", "Iowan Old Style", Georgia, "Noto Serif", "Times New Roman", serif' },
+  sans: { label: 'San Francisco', android: 'Roboto', css: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' },
+  georgia: { label: 'Georgia', android: 'Lora', css: 'Georgia, "Fixa Lora", "Noto Serif", serif' },
+  charter: { label: 'Charter', android: 'Bitter', css: 'Charter, "Bitstream Charter", "Sitka Text", Cambria, "Fixa Bitter", serif' },
+  palatino: { label: 'Palatino', appleOnly: true, css: 'Palatino, "Palatino Linotype", "Book Antiqua", "URW Palladio L", "Noto Serif", serif' },
+  avenir: { label: 'Avenir', android: 'Montserrat', css: '"Avenir Next", Avenir, "Fixa Montserrat", "Segoe UI", "Helvetica Neue", Roboto, sans-serif' },
+  rounded: { label: 'Rounded', appleOnly: true, css: 'ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, sans-serif' },
+  mono: { label: 'Mono', css: 'ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", "Droid Sans Mono", monospace' },
 };
 
 export const MARGINS = { narrow: 16, normal: 28, wide: 46 };

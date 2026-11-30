@@ -1,4 +1,4 @@
-import { h, icon, sheet, toast, toastAction, haptic, stagger } from './ui.js';
+import { h, icon, sheet, toast, toastAction, haptic, stagger, leaveSheetRoute } from './ui.js';
 import { t, nf, pl, lang, setLang, LANGS } from './i18n.js';
 import { countWords, bionicFragment } from './bionic.js';
 import { settings, setSetting, onSettings } from './settings.js';
@@ -17,13 +17,13 @@ import { scheduleSync, pushStats } from './cloud.js';
 import { backupSheet, trashSheet, purgeTrash } from './backup.js';
 import { applyMirror } from './positions.js';
 import { moveBanner, claimSheet, isOldHost } from './move.js';
+import { IS_IOS, IS_ANDROID, isStandalone, canPrompt, promptInstall, shouldOfferInstall, installGuide, installSheet, installTitle, installText } from './install.js';
 import { renderReader } from './reader.js';
 import { supportSheet, supportBanner, maybeRemind, countOpen, openPatreon } from './support.js';
 import { importFile, ImportError, ACCEPT, MAX_FILE_MB, textToBook, htmlToBook, sanitizeBook } from './importers/index.js';
 
 const root = document.getElementById('app');
 let cleanup = () => {};
-let deferredInstall = null;
 
 const ctx = {
   go: (hash) => { if (location.hash === hash) route({ force: true }); else location.hash = hash; },
@@ -200,26 +200,26 @@ function tabBar(active) {
 }
 
 function installCta() {
-  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  if (standalone || isOldHost() || localStorage.getItem('fixa.installDismissed')) return null;
-  const ios = IS_IOS;
-  if (!deferredInstall && !ios) return null;
+  if (isStandalone() || isOldHost() || localStorage.getItem('fixa.installDismissed')) return null;
+  if (!IS_IOS && !IS_ANDROID && !canPrompt()) return null;
   const el = h('div', { class: 'install' },
     h('span', { class: 'install-ic' }, icon('download', 20)),
-    h('span', { class: 'install-text' }, h('strong', { text: t('install') }), ios && !deferredInstall ? h('small', { text: t('installIos') }) : null),
-    deferredInstall ? h('button', { class: 'btn small', onClick: async () => { deferredInstall.prompt(); await deferredInstall.userChoice.catch(() => {}); deferredInstall = null; el.remove(); } }, t('install')) : null,
+    h('span', { class: 'install-text' }, h('strong', { text: t('install') }), h('small', { text: canPrompt() ? installText() : t('installHow') + ' →' })),
+    h('button', { class: 'btn small', onClick: async () => {
+      if (canPrompt()) { if (await promptInstall()) { toast(t('installed')); el.remove(); } }
+      else installSheet();
+    } }, canPrompt() ? t('install') : t('installHow')),
     h('button', { class: 'icon-btn', 'aria-label': t('cancel'), onClick: () => { localStorage.setItem('fixa.installDismissed', '1'); el.remove(); } }, icon('close', 18)));
   return el;
 }
 
 // ---------------- Добавление текста ----------------
-const IS_IOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 function addMenu() {
   haptic();
   // Лимит проверяем заранее: Safari открывает выбор файла только синхронно по нажатию
-  // На iOS фильтр accept скрывает FB2/EPUB (у них нет системного типа), поэтому там его не задаём
-  const fileInput = h('input', { type: 'file', class: 'visually-hidden', accept: IS_IOS ? null : ACCEPT, tabindex: '-1',
+  // На iOS и Android фильтр accept скрывает FB2/EPUB (у них нет системного типа), поэтому там его не задаём
+  const fileInput = h('input', { type: 'file', class: 'visually-hidden', accept: IS_IOS || IS_ANDROID ? null : ACCEPT, tabindex: '-1',
     onChange: (e) => { const f = e.target.files?.[0]; s.close(); if (f) importFromFile(f); } });
   const fileItem = h('label', { class: 'menu-item', role: 'button', tabindex: '0',
     onClick: (e) => {
@@ -328,38 +328,44 @@ function settingsSheet() {
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./speedtest.js').then((m) => m.openSpeedTest(ctx)), 220); } }, icon('bolt'), t('speedTest'), h('span', { class: 'chev', text: '›' }))),
     h('section', { class: 'group' },
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./appearance.js').then((m) => m.appearanceSheet(ctx)), 200); } }, icon('textsize'), t('appearance'), h('span', { class: 'chev', text: '›' })),
-      h('label', { class: 'group-row' }, h('span', { text: t('language') }), langSel)),
+      h('label', { class: 'group-row' }, h('span', { text: t('language') }), langSel),
+      'vibrate' in navigator ? h('label', { class: 'group-row switch-row' }, h('span', { text: t('haptics') }),
+        h('input', { type: 'checkbox', role: 'switch', checked: settings.haptics !== false, onChange: (e) => { setSetting('haptics', e.target.checked); if (e.target.checked) haptic(12); } })) : null),
     h('section', { class: 'group' },
       h('a', { class: 'group-row', href: legalUrl(CONFIG.privacyUrl), target: '_blank', rel: 'noopener' }, t('privacy')),
       h('a', { class: 'group-row', href: legalUrl(CONFIG.termsUrl), target: '_blank', rel: 'noopener' }, t('terms'))),
     h('p', { class: 'muted small center', text: 'Fixa · v' + CONFIG.version + ' · ' + t('freeForever') }));
 
-  const s = sheet(body, { tall: true, onClose: () => { if (location.hash.startsWith('#/settings')) history.replaceState(null, '', '#/'); } });
+  const s = sheet(body, { tall: true, onClose: () => { if (location.hash.startsWith('#/settings')) leaveSheetRoute('#/'); } });
 }
 
 // ---------------- Онбординг ----------------
 function onboarding() {
   let page = 0;
-  const pages = [
-    { title: t('obTitle1'), text: t('obText1'), demo: 'toggle' },
-    { title: t('obTitle2'), text: t('obText2'), demo: 'slider' },
-    { title: t('obTitle3'), text: t('obText3'), demo: 'list' },
-  ];
+  const startLang = lang;
+  const steps = () => ['lang', 'toggle', 'slider', 'list', ...(shouldOfferInstall() ? ['install'] : [])];
   const stage = h('div', { class: 'ob-stage' });
-  const dots = h('div', { class: 'dots' }, pages.map(() => h('span')));
-  const next = h('button', { class: 'btn primary big', onClick: () => { if (page < pages.length - 1) { page++; paint(); } else finish(); } });
+  const dots = h('div', { class: 'dots' });
+  const next = h('button', { class: 'btn primary big', onClick: () => { if (page < steps().length - 1) { page++; paint(); } else finish(); } });
   const el = h('div', { class: 'onboarding', role: 'dialog', 'aria-modal': 'true' }, stage, dots, next);
   document.body.append(el);
   syncThemeColor();
 
   function demo(kind) {
+    if (kind === 'lang') {
+      return h('div', { class: 'ob-langs', role: 'radiogroup', 'aria-label': t('language') }, Object.entries(LANGS).map(([k, v]) =>
+        h('button', { class: 'ob-lang' + (k === lang ? ' on' : ''), role: 'radio', 'aria-checked': String(k === lang), lang: k, onClick: () => {
+          if (k !== lang) { setLang(k); haptic(); }
+          paint();
+        } }, h('span', { text: v }), k === lang ? icon('check', 20) : '')));
+    }
     if (kind === 'toggle') {
       const p = h('p', { class: 'preview' });
       let on = false;
       const sw = h('input', { type: 'checkbox', role: 'switch', onChange: (e) => { on = e.target.checked; paintP(); } });
       const paintP = () => p.replaceChildren(bionicFragment(t('sample'), 0.5, on));
       paintP();
-      setTimeout(() => { if (!on) { sw.checked = on = true; paintP(); } }, 1200);
+      setTimeout(() => { if (!on && sw.isConnected) { sw.checked = on = true; paintP(); } }, 1200);
       return h('div', {}, p, h('label', { class: 'switch-row' }, h('span', { text: t('bionic') }), sw));
     }
     if (kind === 'slider') {
@@ -370,26 +376,43 @@ function onboarding() {
         onInput: (e) => { setSetting('fixation', Number(e.target.value)); paintP(); } }),
         h('div', { class: 'slider-legend' }, h('small', { text: t('light') }), h('small', { text: t('strong') })));
     }
+    if (kind === 'install') return installGuide({ onInstalled: finish });
     return h('ul', { class: 'ob-list' }, ['obRow1', 'obRow2', 'obRow3', 'obRow4'].map((k, i) =>
       h('li', {}, icon(['download', 'book', 'check', 'play'][i], 18), t(k))));
   }
 
+  const PAGES = {
+    lang: () => ({ icon: 'globe', stroke: true, title: t('obLangTitle'), text: t('obLangText') }),
+    toggle: () => ({ icon: 'bolt', title: t('obTitle1'), text: t('obText1') }),
+    slider: () => ({ icon: 'textsize', title: t('obTitle2'), text: t('obText2') }),
+    list: () => ({ icon: 'book', title: t('obTitle3'), text: t('obText3') }),
+    install: () => ({ icon: 'download', stroke: true, title: installTitle(), text: installText() }),
+  };
+
   function paint() {
-    const p = pages[page];
+    const list = steps();
+    page = Math.min(page, list.length - 1);
+    const kind = list[page];
+    const p = PAGES[kind]();
     stage.replaceChildren(h('div', { class: 'ob-page' },
-      h('div', { class: 'app-badge' }, icon(['bolt', 'textsize', 'book'][page], 28)),
+      h('div', { class: 'app-badge' + (p.stroke ? ' stroke' : '') }, icon(p.icon, 28)),
       h('h1', {}, ...p.title.split('\n').flatMap((l, i) => (i ? [h('br'), l] : [l]))),
-      h('p', { class: 'muted', text: p.text }), demo(p.demo)));
-    [...dots.children].forEach((d, i) => d.classList.toggle('on', i === page));
-    next.textContent = page < pages.length - 1 ? t('continue') : t('startReading');
+      h('p', { class: 'muted', text: p.text }), demo(kind)));
+    dots.replaceChildren(...list.map((_, i) => h('span', { class: i === page ? 'on' : '' })));
+    next.textContent = page < list.length - 1 ? t('continue') : t('startReading');
+    el.setAttribute('aria-label', p.title.replace('\n', ' '));
   }
 
   function finish() {
+    if (!el.isConnected || el.classList.contains('closing')) return;
     setSetting('onboarded', true);
     el.classList.add('closing');
     syncThemeColor();
+    if (lang !== startLang) route({ force: true }); // библиотека позади нарисована на прежнем языке
     setTimeout(() => el.remove(), 250);
+    navigator.storage?.persist?.().catch(() => {});
   }
+  window.addEventListener('fixa-installed', finish, { once: true });
   paint();
 }
 
@@ -481,6 +504,8 @@ function bookTransition(id, opening) {
 
 const TABS = ['library', 'portal', 'me'];
 function onHashChange() {
+  // Лист открыт переходом внутри приложения — пометим запись истории, чтобы закрытие вернуло шаг назад
+  if (/^#\/(settings|stats)$|^#\/portal\/b\//.test(location.hash) && !history.state) history.replaceState({ fxSheet: location.hash }, '');
   const next = parseHash(location.hash || '#/');
   const prev = lastKey;
   const toReader = next.key.startsWith('read:'), fromReader = prev.startsWith('read:');
@@ -507,7 +532,8 @@ async function handleShare() {
 }
 
 // ---------------- Старт ----------------
-window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; if (!location.hash.startsWith('#/read')) route({ silent: true }); });
+// Браузер разрешил установку — показать кнопку в библиотеке
+window.addEventListener('fixa-installable', () => { if (view.key === 'library' && !document.querySelector('.onboarding')) route({ silent: true }); });
 window.addEventListener('hashchange', onHashChange);
 window.addEventListener('offline', () => toast(t('offline')));
 
@@ -554,7 +580,18 @@ window.addEventListener('offline', () => toast(t('offline')));
     });
   }
   const secure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-  if ('serviceWorker' in navigator && secure) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && secure) {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('/sw.js').then((reg) => {
+      // Установленное приложение может не перезапускаться днями — проверяем обновления при каждом возвращении
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {});
+    // Вышла новая версия: тихо перезагружаемся, когда человек уходит из приложения (место чтения сохранено),
+    // чтобы старый код не смешивался с новыми модулями
+    let updated = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) updated = true; });
+    document.addEventListener('visibilitychange', () => { if (updated && document.visibilityState === 'hidden') { updated = false; location.reload(); } });
+  }
   // Обновляем статус подписки при возвращении в приложение
 })();
 

@@ -8,7 +8,7 @@ const SESSION_DAYS = 400;
 const MAX_BOOK = 15 * 1024 * 1024; // сжатый текст одной книги
 const CHUNK = 1000 * 1000;         // строка D1 — не больше 2 МБ
 const REPORTS_TO_HIDE = 3;         // столько разных жалоб — и книга скрывается до решения модератора
-const MAX_TRANSFER = 60 * 1024 * 1024; // резервная копия при переезде на новый адрес
+const MAX_TRANSFER = 50 * 1024 * 1024; // резервная копия при переезде на новый адрес
 const TRANSFER_HOURS = 24;
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // без похожих 0/O и 1/I
 const REASONS = ['copyright', 'illegal', 'spam', 'other'];
@@ -23,7 +23,11 @@ const now = () => Math.floor(Date.now() / 1000);
 const rid = (n) => b64u.enc(crypto.getRandomValues(new Uint8Array(n)));
 const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
 const hashHex = async (s) => hex(await sha256(s));
-const quota = (env) => Math.max(1, Number(env.QUOTA_MB) || 100) * 1024 * 1024;
+const quota = (env) => Math.max(1, Number(env.QUOTA_MB) || 50) * 1024 * 1024;
+// Общий потолок для книг и переносов: бесплатная база D1 — 500 МБ, оставляем запас под профили и служебные таблицы
+const storageCap = (env) => Math.max(20, Number(env.STORAGE_CAP_MB) || 400) * 1024 * 1024;
+const MAX_IP_UPLOAD = 200 * 1024 * 1024; // в сутки с одного адреса — книги и переносы вместе
+const MAX_LIST_OFFSET = 600;
 const clampInt = (v, min, max) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min; };
 const randomOf = (arr) => arr[crypto.getRandomValues(new Uint8Array(1))[0] % arr.length];
 
@@ -84,17 +88,44 @@ async function readBody(c, max = 16 * 1024) {
   } catch { throw new HttpError(400, 'bad_json'); }
 }
 
-/** Ограничение частоты: счётчик в D1. quiet — вернуть false вместо ошибки */
-async function limit(c, key, max, windowSec, quiet = false) {
+/** Ограничение частоты: счётчик в D1 (amount — «вес» запроса: байты, строки). quiet — вернуть false вместо ошибки */
+async function limit(c, key, max, windowSec, quiet = false, amount = 1) {
   const t = now();
-  const row = await c.db.prepare('INSERT INTO rl (key, count, reset) VALUES (?1, 1, ?2) ON CONFLICT(key) DO UPDATE SET count = CASE WHEN rl.reset <= ?3 THEN 1 ELSE rl.count + 1 END, reset = CASE WHEN rl.reset <= ?3 THEN ?2 ELSE rl.reset END RETURNING count')
-    .bind(key, t + windowSec, t).first();
+  const row = await c.db.prepare('INSERT INTO rl (key, count, reset) VALUES (?1, ?4, ?2) ON CONFLICT(key) DO UPDATE SET count = CASE WHEN rl.reset <= ?3 THEN ?4 ELSE rl.count + ?4 END, reset = CASE WHEN rl.reset <= ?3 THEN ?2 ELSE rl.reset END RETURNING count')
+    .bind(key, t + windowSec, t, amount).first();
   if (row && row.count > max) {
     if (quiet) return false;
     throw new HttpError(429, 'rate_limited');
   }
   return true;
 }
+
+/** Хватит ли места в базе: книги + переносы не должны упереться в лимит D1 */
+async function checkCapacity(c, add) {
+  const row = await c.db.prepare('SELECT (SELECT COALESCE(SUM(size), 0) FROM books) + (SELECT COALESCE(SUM(size), 0) FROM transfers) AS used').first();
+  if ((row?.used || 0) + add > storageCap(c.env)) throw new HttpError(507, 'server_full');
+}
+
+/** Начало распакованного gzip: сервер хранит только наши форматы, а не произвольные файлы */
+async function gzipStart(data, n = 48) {
+  const ds = new DecompressionStream('gzip');
+  const w = ds.writable.getWriter();
+  w.write(data.subarray(0, Math.min(data.length, 512))).catch(() => {}); // мало байт — без риска «бомбы»
+  w.close().catch(() => {});
+  const r = ds.readable.getReader();
+  const td = new TextDecoder();
+  let s = '';
+  try {
+    while (s.length < n) {
+      const { value, done } = await r.read();
+      if (done) break;
+      s += td.decode(value, { stream: true });
+    }
+  } catch {}
+  r.cancel().catch(() => {});
+  return s;
+}
+const isGzip = (d) => d.length >= 20 && d[0] === 0x1f && d[1] === 0x8b;
 
 const requireUser = (c) => { if (!c.user) throw new HttpError(401, 'auth_required'); };
 const requireAdmin = (c) => { requireUser(c); if (!c.user.is_admin) throw new HttpError(403, 'forbidden'); };
@@ -264,9 +295,26 @@ async function getUser(c, handle) {
 
 // ---------------- Книги ----------------
 async function listBooks(c) {
+  // Гостям (без входа) каталог отдаётся из кэша Cloudflare на 30 секунд — меньше чтений базы при наплыве
+  const edge = !c.user && !c.setCookie && typeof caches !== 'undefined' && caches.default ? caches.default : null;
+  const key = edge ? new Request(c.url.toString(), { method: 'GET' }) : null;
+  if (edge) {
+    const hit = await edge.match(key).catch(() => null);
+    if (hit) return hit;
+  }
+  const res = await listBooksFresh(c);
+  if (edge && res.ok) {
+    const copy = new Response(res.clone().body, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=30', 'X-Content-Type-Options': 'nosniff' } });
+    const p = edge.put(key, copy).catch(() => {});
+    if (c.ctx?.waitUntil) c.ctx.waitUntil(p);
+  }
+  return res;
+}
+
+async function listBooksFresh(c) {
   const q = c.url.searchParams;
   const sort = q.get('sort') === 'top' ? 'top' : 'new';
-  const offset = clampInt(q.get('offset') || 0, 0, 10000);
+  const offset = clampInt(q.get('offset') || 0, 0, MAX_LIST_OFFSET);
   const term = text(q.get('q') || '', { max: 80 }).toLowerCase();
   const args = [];
   let where = "b.visibility = 'public' AND b.status = 'ok'";
@@ -277,7 +325,7 @@ async function listBooks(c) {
   const order = sort === 'top' ? 'b.likes DESC, b.downloads DESC, b.created DESC' : 'b.created DESC';
   args.push(31, offset);
   const rows = (await c.db.prepare(`SELECT ${BOOK_COLS} FROM books b JOIN users u ON u.id = b.owner WHERE ${where} ORDER BY ${order} LIMIT ?${args.length - 1} OFFSET ?${args.length}`).bind(...args).all()).results;
-  return out(c, { books: rows.slice(0, 30).map(bookOut), next: rows.length > 30 ? offset + 30 : null });
+  return out(c, { books: rows.slice(0, 30).map(bookOut), next: rows.length > 30 && offset + 30 <= MAX_LIST_OFFSET ? offset + 30 : null });
 }
 
 async function uploadBook(c) {
@@ -295,9 +343,11 @@ async function uploadBook(c) {
   if (Number(c.request.headers.get('Content-Length') || 0) > MAX_BOOK) throw new HttpError(413, 'too_large');
   const data = new Uint8Array(await c.request.arrayBuffer());
   if (data.length > MAX_BOOK) throw new HttpError(413, 'too_large');
-  // Только сжатый gzip текст книги — сервер не принимает произвольные файлы
-  if (data.length < 20 || data[0] !== 0x1f || data[1] !== 0x8b) throw new HttpError(400, 'bad_content');
+  // Только сжатый gzip текст книги в нашем формате — сервер не принимает произвольные файлы
+  if (!isGzip(data) || !/^\{"v":\d+,"title":"/.test(await gzipStart(data))) throw new HttpError(400, 'bad_content');
   if (c.user.storage + data.length > quota(c.env)) throw new HttpError(413, 'quota');
+  await limit(c, 'upb:' + c.ip, MAX_IP_UPLOAD, DAY, false, data.length);
+  await checkCapacity(c, data.length);
   const id = rid(9), t = now();
   const chunks = Math.ceil(data.length / CHUNK);
   const stmts = [c.db.prepare('INSERT INTO books (id, owner, title, author, description, lang, words, size, chunks, visibility, search, created, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)')
@@ -458,7 +508,10 @@ async function putProgress(c) {
     stmts.push(c.db.prepare('INSERT INTO progress (user_id, book_id, pos, pct, updated) SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM library WHERE user_id = ?1 AND book_id = ?2) ON CONFLICT(user_id, book_id) DO UPDATE SET pos = excluded.pos, pct = excluded.pct, updated = excluded.updated WHERE excluded.updated > progress.updated')
       .bind(c.user.id, it.id, pos, pct, clampInt(it.updated, 0, 1e13)));
   }
-  if (stmts.length) await c.db.batch(stmts);
+  if (stmts.length) {
+    await limit(c, 'progw:' + c.user.id, 3000, DAY, false, stmts.length); // строки записи в день
+    await c.db.batch(stmts);
+  }
   return out(c, { ok: true, count: stmts.length });
 }
 
@@ -466,6 +519,7 @@ async function putProgress(c) {
 async function adminClaim(c) {
   requireUser(c);
   await limit(c, 'adm:' + c.ip, 10, 3600);
+  await limit(c, 'admu:' + c.user.id, 10, DAY);
   const { token } = await readBody(c);
   if (!c.env.ADMIN_TOKEN || typeof token !== 'string') throw new HttpError(403, 'forbidden');
   const [a, b] = await Promise.all([sha256(token), sha256(String(c.env.ADMIN_TOKEN))]);
@@ -507,11 +561,16 @@ const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b)
 const cleanCode = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 async function createTransfer(c) {
-  await limit(c, 'tr:' + c.ip, 8, 3600);
+  // Перенос нужен только со старых адресов на основной
+  if (c.url.hostname === (c.env.HOME_HOST || 'fixareading.com')) throw new HttpError(403, 'forbidden');
+  await limit(c, 'tr:' + c.ip, 4, 3600);
   if (Number(c.request.headers.get('Content-Length') || 0) > MAX_TRANSFER) throw new HttpError(413, 'too_large');
   const data = new Uint8Array(await c.request.arrayBuffer());
   if (data.length > MAX_TRANSFER) throw new HttpError(413, 'too_large');
-  if (data.length < 20 || data[0] !== 0x1f || data[1] !== 0x8b) throw new HttpError(400, 'bad_content');
+  if (!isGzip(data) || !(await gzipStart(data, 16)).startsWith('{"app":"fixa"')) throw new HttpError(400, 'bad_content');
+  await limit(c, 'upb:' + c.ip, MAX_IP_UPLOAD, DAY, false, data.length);
+  await cleanup(c.db);
+  await checkCapacity(c, data.length);
   const code = newCode(), id = await hashHex('transfer:' + code), t = now();
   const chunks = Math.ceil(data.length / CHUNK);
   await c.db.prepare('INSERT INTO transfers (id, user_id, size, chunks, created, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
@@ -606,6 +665,42 @@ const ROUTES = [
   ['POST', new RegExp(`^/api/admin/books/${ID}$`), adminAction],
 ];
 
+// Соль для хэшей IP: из секрета IP_SALT или случайная, созданная один раз и сохранённая в базе
+const salts = new WeakMap();
+function ipSalt(env) {
+  if (env.IP_SALT) return Promise.resolve(env.IP_SALT);
+  let p = salts.get(env.DB);
+  if (!p) {
+    p = (async () => {
+      await env.DB.prepare('INSERT OR IGNORE INTO meta (k, v) VALUES (?1, ?2)').bind('ip_salt', rid(24)).run();
+      return (await env.DB.prepare('SELECT v FROM meta WHERE k = ?1').bind('ip_salt').first()).v;
+    })();
+    p.catch(() => salts.delete(env.DB));
+    salts.set(env.DB, p);
+  }
+  return p;
+}
+const ipHash = async (env, request) => (await hashHex((await ipSalt(env)) + (request.headers.get('CF-Connecting-IP') || 'local'))).slice(0, 24);
+
+// Грубая защита от потока запросов с одного адреса — до обращения к базе (в пределах одного инстанса)
+const floods = new Map();
+function flooded(request, max = 240) {
+  const ip = request.headers.get('CF-Connecting-IP') || 'local';
+  const t = Date.now();
+  let f = floods.get(ip);
+  if (!f || t - f.t > 60000) { f = { n: 0, t }; floods.set(ip, f); }
+  if (floods.size > 20000) floods.clear();
+  return ++f.n > max;
+}
+
+/** Лимит для импорта по ссылке (functions/api/fetch.js): 60 страниц в час с одного адреса */
+export async function guardFetch(request, env) {
+  if (flooded(request, 30)) throw new HttpError(429, 'rate_limited');
+  if (!env.DB) return;
+  await ensureSchema(env.DB);
+  await limit({ db: env.DB }, 'fetch:' + await ipHash(env, request), 60, 3600);
+}
+
 export async function handlePortal(request, env, ctx) {
   const url = new URL(request.url);
   let route = null, args = [];
@@ -616,11 +711,12 @@ export async function handlePortal(request, env, ctx) {
   const c = { request, env, url, ctx, db: env.DB, user: null, sid: null, setCookie: null };
   try {
     if (!route) throw new HttpError(404, 'not_found');
+    if (flooded(request)) throw new HttpError(429, 'rate_limited');
     if (!env.DB) throw new HttpError(503, 'portal_unavailable');
     await ensureSchema(env.DB);
     c.origin = env.ORIGIN || url.origin;
     c.rpId = env.RP_ID || url.hostname;
-    c.ip = (await hashHex((env.IP_SALT || 'fixa') + (request.headers.get('CF-Connecting-IP') || 'local'))).slice(0, 24);
+    c.ip = await ipHash(env, request);
     if (request.method !== 'GET') {
       // Защита от CSRF: свой заголовок (чужой сайт не может его поставить без CORS) и тот же Origin
       if (request.headers.get('X-Fixa') !== '1') throw new HttpError(403, 'csrf');

@@ -1,4 +1,5 @@
 import { h, icon, sheet, haptic } from './ui.js';
+import { IS_ANDROID } from './install.js';
 import { t } from './i18n.js';
 import { bionicFragment } from './bionic.js';
 import { settings, setSetting, onSettings, resetLook, THEMES, FONTS } from './settings.js';
@@ -47,9 +48,9 @@ export function appearanceSheet() {
   const bright = slider(t('brightness'), 'brightness', 0.4, 1, 0.01, '☾', '☀', (v) => Math.round(v * 100) + '%');
 
   // Шрифт
-  const fonts = h('div', { class: 'font-grid' }, Object.entries(FONTS).map(([k, f]) =>
+  const fonts = h('div', { class: 'font-grid' }, Object.entries(FONTS).filter(([, f]) => !(IS_ANDROID && f.appleOnly)).map(([k, f]) =>
     h('button', { class: 'font-btn', dataset: { k }, onClick: () => { setSetting('font', k); haptic(); } },
-      h('span', { class: 'font-aa', style: { fontFamily: f.css }, text: 'Aa' }), h('small', { text: f.label }))));
+      h('span', { class: 'font-aa', style: { fontFamily: f.css }, text: 'Aa' }), h('small', { text: IS_ANDROID && f.android ? f.android : f.label }))));
   const sizeVal = h('span', { class: 'size-val' });
   const size = h('div', { class: 'stepper' },
     h('button', { 'aria-label': 'A−', onClick: () => setSetting('fontSize', Math.max(13, settings.fontSize - 1)) }, h('span', { class: 'a-small', text: 'A' })),

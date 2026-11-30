@@ -66,7 +66,7 @@ export function errorText(e) {
   const code = e?.code || e?.name || '';
   const known = {
     offline: 'errOffline', portal_unavailable: 'errPortalOff', handle_taken: 'errHandleTaken', bad_handle: 'errBadHandle',
-    bad_input: 'errBadInput', rate_limited: 'errRateLimited', quota: 'errQuota', too_large: 'errTooLarge', auth_required: 'errAuth',
+    bad_input: 'errBadInput', rate_limited: 'errRateLimited', quota: 'errQuota', server_full: 'errServerFull', too_large: 'errTooLarge', bad_content: 'errBadContent', auth_required: 'errAuth',
     challenge_expired: 'errExpired', unknown_credential: 'errUnknownKey', auth_failed: 'errAuthFailed', not_found: 'errNotFound',
     NotAllowedError: 'errCancelled', InvalidStateError: 'errKeyExists', credential_exists: 'errKeyExists', forbidden: 'errForbidden',
   };

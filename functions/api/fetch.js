@@ -6,7 +6,7 @@ import { handler, readJson, json, HttpError, rateLimit } from '../../server/lib.
 const MAX_BYTES = 3 * 1024 * 1024;
 const MAX_REDIRECTS = 4;
 
-export function checkUrl(raw) {
+export function checkUrl(raw, selfHosts = []) {
   let u;
   try { u = new URL(raw); } catch { throw new HttpError(400, 'Invalid URL'); }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new HttpError(400, 'Only http(s) links');
@@ -16,6 +16,8 @@ export function checkUrl(raw) {
   if (!host.includes('.') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.localhost') || host === 'localhost') {
     throw new HttpError(400, 'Host not allowed');
   }
+  // Свой сайт не загружаем — иначе запросы ходили бы по кругу
+  if (selfHosts.some((h) => host === h || host.endsWith('.' + h))) throw new HttpError(400, 'Host not allowed');
   // Любые IP-литералы (IPv4, IPv6, десятичные/шестнадцатеричные формы) запрещены
   if (/^\[.*\]$/.test(host) || /^[\d.]+$/.test(host) || /^0x[0-9a-f.]+$/i.test(host) || /^[0-9a-f:]+$/i.test(host)) {
     throw new HttpError(400, 'IP addresses are not allowed');
@@ -29,14 +31,15 @@ export const onRequestPost = handler(async ({ request, env }) => {
   const { url } = await readJson(request);
   if (typeof url !== 'string' || url.length > 2048) throw new HttpError(400, 'Invalid URL');
 
-  let target = checkUrl(url);
+  const self = [new URL(request.url).hostname, env?.HOME_HOST || 'fixareading.com'];
+  let target = checkUrl(url, self);
   let res;
   for (let i = 0; ; i++) {
     res = await fetch(target.toString(), {
       method: 'GET',
       redirect: 'manual',
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; FixaReader/1.0; +https://fixa.app)',
+        'User-Agent': 'Mozilla/5.0 (compatible; FixaReader/1.1; +https://fixareading.com)',
         Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
         'Accept-Language': request.headers.get('Accept-Language')?.slice(0, 100) || 'en',
       },
@@ -45,7 +48,7 @@ export const onRequestPost = handler(async ({ request, env }) => {
     }).catch(() => { throw new HttpError(502, 'Could not load the page'); });
     if (res.status >= 300 && res.status < 400 && res.headers.get('Location')) {
       if (i >= MAX_REDIRECTS) throw new HttpError(502, 'Too many redirects');
-      target = checkUrl(new URL(res.headers.get('Location'), target).toString());
+      target = checkUrl(new URL(res.headers.get('Location'), target).toString(), self);
       continue;
     }
     break;

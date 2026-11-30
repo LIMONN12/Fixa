@@ -3,7 +3,7 @@
 // «Сдвиг» — страницы едут за пальцем.
 // «Страница» — настоящий загиб листа: угол следует за пальцем, на обороте просвечивает зеркальный текст,
 // по линии сгиба — блики и тени, лист пружинит при отпускании.
-import { h } from './ui.js';
+import { h, haptic as buzz } from './ui.js';
 
 const SLIDE_MS = 300;
 const EASE = 'cubic-bezier(.22,.8,.24,1)';
@@ -78,13 +78,63 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
     ? (page < pageCount - 1 ? { ch, page: page + 1 } : { ch: ch + 1, page: 0 })
     : (page > 0 ? { ch, page: page - 1 } : { ch: ch - 1, page: 'last' }));
 
+  /**
+   * Снимок текущей страницы для анимации. Копируем не всю главу (тысячи узлов — заметные подтормаживания
+   * на телефоне), а только видимые на странице блоки. Если первый абзац начался на прошлой странице,
+   * сдвигаем его вверх на высоту уже показанных строк — разбивка на строки при той же ширине совпадает.
+   */
   function cloneFrame(extraClass) {
+    const c = frame.cloneNode(false);
+    c.classList.add(extraClass);
+    const cp = pages.cloneNode(false);
+    cp.style.transform = 'none';
+    c.append(cp);
+    const kids = pages.children;
+    if (!kids.length) return c;
+    const base = pages.getBoundingClientRect().left;
+    const x0 = page * stride, x1 = x0 + (parseFloat(pages.style.columnWidth) || stride);
+    // Начинаем с последнего абзаца, начавшегося раньше этой страницы (он мог перейти на неё), —
+    // без перебора всей главы
+    let lo = 0, hi = lefts.length - 1, prev = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (lefts[mid] < x0 - 1) { prev = mid; lo = mid + 1; } else hi = mid - 1; }
+    const anchor = prev >= 0 ? pages.querySelector(`p[data-p="${prev}"]`) : null;
+    let i = anchor ? Math.max(0, Array.prototype.indexOf.call(kids, anchor)) : 0;
+    let first = -1, last = -1, head = 0;
+    for (; i < kids.length; i++) {
+      let vis = false, before = 0, after = false;
+      for (const r of kids[i].getClientRects()) {
+        const l = r.left - base, rr = r.right - base;
+        if (rr <= x0 + 1) before += r.height;
+        else if (l >= x1 - 1) after = true;
+        else vis = true;
+      }
+      if (vis) { if (first < 0) { first = i; head = before; } last = i; }
+      else if (first >= 0 || after) break;
+    }
+    if (first < 0) return fullClone(extraClass); // не нашли видимое — надёжный, но тяжёлый путь
+    if (head > 0) head = headLines(kids[first], base, x0);
+    for (let j = first; j <= Math.min(kids.length - 1, last + 1); j++) cp.append(kids[j].cloneNode(true));
+    cp.firstElementChild.style.marginTop = `${-head}px`;
+    return c;
+  }
+  // Высота строк абзаца, уже показанных на прошлых страницах: число строк × высота строки
+  // (у фрагмента колонки бывает пустой «хвост» из-за правил висячих строк — по нему считать нельзя)
+  function headLines(el, base, x0) {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const lines = new Set();
+    for (const q of r.getClientRects()) {
+      if (q.width && q.right - base <= x0 + 1) lines.add(Math.floor((q.left - base) / stride) + ':' + Math.round(q.top));
+    }
+    return lines.size * (parseFloat(getComputedStyle(el).lineHeight) || 0);
+  }
+  function fullClone(extraClass) {
     const c = frame.cloneNode(true);
     c.classList.add(extraClass);
     return c;
   }
 
-  function haptic() { try { navigator.vibrate?.(4); } catch {} }
+  const haptic = () => buzz(4);
 
   function waitTransition(el, ms, fn) {
     let called = false;

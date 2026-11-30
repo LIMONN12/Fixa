@@ -20,6 +20,15 @@ async function step(name, fn) {
 const assert = (c, m) => { if (!c) throw new Error(m || 'assertion failed'); };
 
 const { server, url } = await startServer();
+/** Пройти онбординг до конца (число шагов зависит от устройства) */
+async function finishOnboarding(p) {
+  for (let i = 0; i < 8 && await p.locator('.onboarding:not(.closing)').count(); i++) {
+    await p.click('.onboarding:not(.closing) .btn.primary');
+    await p.waitForTimeout(120);
+  }
+  await p.waitForSelector('.onboarding', { state: 'detached', timeout: 3000 });
+}
+
 const browser = await playwright.chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
 const context = await browser.newContext({ viewport: { width: 440, height: 956 }, deviceScaleFactor: 2, locale: 'ru-RU', hasTouch: true, isMobile: true });
 const page = await context.newPage();
@@ -77,8 +86,18 @@ const setLook = async (label) => {
 await step('Онбординг (RU), после него нет пейвола', async () => {
   await page.goto(url);
   await page.waitForSelector('.onboarding');
+  // Первый шаг — язык: выбран язык телефона, переключение сразу меняет тексты
+  assert((await page.textContent('.ob-page h1')).includes('Выберите язык'));
+  assert((await page.textContent('.ob-lang.on')).includes('Русский'), 'выбран язык телефона');
+  await page.click('.ob-lang:has-text("English")');
+  assert((await page.textContent('.ob-page h1')).includes('Choose your language'), 'язык переключился');
+  assert((await page.textContent('.onboarding .btn.primary')).includes('Continue'));
+  await page.click('.ob-lang:has-text("Русский")');
+  assert((await page.textContent('.ob-page h1')).includes('Выберите язык'));
+  await shot('00-onboarding-lang');
+  await page.click('.onboarding .btn.primary');
   assert((await page.textContent('.ob-page h1')).includes('Читайте'));
-  for (let i = 0; i < 3; i++) await page.click('.onboarding .btn');
+  await finishOnboarding(page);
   await page.waitForTimeout(600);
   assert((await page.locator('dialog[open]').count()) === 0, 'после онбординга открылось окно');
   assert((await page.locator('.paywall, .plan').count()) === 0, 'остался пейвол');
@@ -182,6 +201,20 @@ await step('Режим «Страница»: загиб листа за паль
   await setLook('Страница');
   const before = (await pageInfo()).page;
   const box = await page.locator('.pg-stage').boundingBox();
+  // Что видно в левом верхнем углу страницы — потом сравним со снимком внутри загиба
+  // (слой загиба не ловит касания — ищем по геометрии, а не elementFromPoint)
+  const probe = (rootSel) => page.evaluate((rootSel) => {
+    const f = document.querySelector('.pg-stage > .pg-frame');
+    const cs = getComputedStyle(f);
+    const x = f.getBoundingClientRect().left + parseFloat(cs.paddingLeft) + 6, y = f.getBoundingClientRect().top + parseFloat(cs.paddingTop) + 12;
+    const hits = [...document.querySelectorAll(rootSel + ' .pg-pages *')].filter((e) => {
+      const r = e.getBoundingClientRect();
+      return e.textContent.trim() && r.left <= x && r.right >= x && r.top <= y && r.bottom >= y;
+    });
+    const el = hits.at(-1);
+    return el ? el.textContent.trim().slice(0, 40) : null;
+  }, rootSel);
+  const seen = await probe('.pg-stage > .pg-frame');
   // Тянем за нижний правый угол
   const x0 = box.x + box.width * 0.92, y0 = box.y + box.height * 0.9;
   await page.mouse.move(x0, y0); await page.mouse.down();
@@ -194,6 +227,13 @@ await step('Режим «Страница»: загиб листа за паль
     return { flapT: flap.style.transform, flapClip: flap.style.clipPath, frontClip: front.style.clipPath, mirrored: !!flap.querySelector('.pg-pages p'), cast: layer.querySelector('.curl-cast').style.background };
   });
   assert(st, 'нет слоя загиба');
+  // Снимок страницы в загибе — только видимая страница (а не вся глава) и совпадает с ней
+  const curlNodes = await page.evaluate(() => document.querySelector('.pg-curl .curl-page').querySelectorAll('*').length);
+  const allNodes = await page.evaluate(() => document.querySelector('.pg-stage > .pg-frame .pg-pages').querySelectorAll('*').length);
+  assert(curlNodes < allNodes || allNodes < 400, `снимок копирует всю главу: ${curlNodes} из ${allNodes}`);
+  const inCurl = await probe('.pg-curl > .curl-page');
+  if (!(seen && inCurl === seen)) await page.mouse.up(); // не оставлять жест незавершённым для следующих проверок
+  assert(seen && inCurl === seen, 'снимок не совпадает со страницей: ' + JSON.stringify({ seen, inCurl }));
   assert(/^matrix\(/.test(st.flapT) && st.flapClip.startsWith('polygon') && st.frontClip.startsWith('polygon'), JSON.stringify(st).slice(0, 200));
   assert(st.mirrored, 'на обороте нет текста');
   assert(st.cast.includes('linear-gradient'), 'нет тени');
@@ -737,7 +777,7 @@ const dp = await desk.newPage();
 await step('Десктоп (EN): страницы, колёсико листает', async () => {
   await dp.goto(url);
   await dp.waitForSelector('.onboarding');
-  for (let i = 0; i < 3; i++) await dp.click('.onboarding .btn');
+  await finishOnboarding(dp);
   await dp.waitForTimeout(400);
   await dp.click('.doc-open');
   await dp.waitForSelector('.pg-pages p b');
