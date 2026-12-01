@@ -276,6 +276,39 @@ await step('Поворот экрана: касание кнопок панел�
   assert(await marked() !== was && await footPage() === before, 'флажок нажат, страница на месте');
   await tapStageAt('.rd-mark');
   await page.waitForTimeout(300);
+  // Приложение с экрана «Домой» после поворота: документ сдвинут на высоту строки состояния, касания приходят
+  // на 59 px ниже кнопки. Подменяем visualViewport таким, каким его видит Safari в этом состоянии
+  await page.evaluate(() => {
+    const real = window.visualViewport;
+    window.__realVV = real;
+    window.__scrolls = [];
+    const origScrollTo = window.scrollTo.bind(window);
+    window.scrollTo = (...a) => { window.__scrolls.push(a); return origScrollTo(...a); };
+    Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => ({ offsetTop: 59, offsetLeft: 0, scale: 1, height: innerHeight, width: innerWidth, addEventListener() {}, removeEventListener() {} }) });
+  });
+  const shiftedTap = (sel, dy) => page.evaluate(({ sel, dy }) => {
+    const b = document.querySelector(sel).getBoundingClientRect();
+    const o = { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 + dy, pointerId: 78, pointerType: 'touch', button: 0, isPrimary: true, bubbles: true };
+    const stage = document.querySelector('.pg-stage');
+    stage.dispatchEvent(new PointerEvent('pointerdown', o));
+    stage.dispatchEvent(new PointerEvent('pointerup', o));
+  }, { sel, dy });
+  await shiftedTap('.rd-search-btn', 59);
+  await page.waitForSelector('dialog .bs', { timeout: 3000 });
+  assert(await footPage() === before, 'сдвинутое касание открыло поиск, страница на месте');
+  await closeSheets();
+  // Сдвиг замечен — прокрутка возвращается на место
+  const fixed = await page.evaluate(async () => (await import('/js/app.js')).fixStuckViewport());
+  assert(fixed === true && (await page.evaluate(() => window.__scrolls.length)) >= 1, 'документ возвращён на место');
+  await page.evaluate(() => { Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => window.__realVV }); });
+  // В обычном состоянии ничего не прокручивается (место в библиотеке не теряется)
+  await page.evaluate(() => { window.__scrolls = []; });
+  assert(await page.evaluate(async () => (await import('/js/app.js')).fixStuckViewport()) === false, 'без сдвига — ничего не делаем');
+  await page.setViewportSize({ width: vp.height, height: vp.width });
+  await page.waitForTimeout(400);
+  await page.setViewportSize(vp);
+  await page.waitForTimeout(1700);
+  assert(await page.evaluate(() => window.__scrolls.length) === 0, 'обычный поворот не трогает прокрутку');
   // Спрятанная панель не перехватывает касания: край страницы листает
   await page.evaluate(() => document.querySelector('.reader-view').classList.add('immersive'));
   await page.waitForTimeout(350);

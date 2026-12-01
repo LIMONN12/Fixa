@@ -16,9 +16,14 @@ const EASE = 'cubic-bezier(.22,.8,.24,1)';
 export function controlAt(from, x, y) {
   const view = from?.closest?.('.reader-view');
   if (!view) return null;
+  // В приложении с экрана «Домой» после поворота касание может прийти сдвинутым на visualViewport.offsetTop
+  // (высота строки состояния): проверяем и точку касания, и точку с поправкой на этот сдвиг
+  const vv = window.visualViewport;
+  const points = [[x, y]];
+  if (vv && Math.abs(vv.scale - 1) < 0.01 && innerHeight - vv.height < 150 && (Math.abs(vv.offsetTop) >= 1 || Math.abs(vv.offsetLeft) >= 1)) points.push([x - vv.offsetLeft, y - vv.offsetTop]);
   for (const el of view.querySelectorAll('.rd-bar button, .rd-foot button, .find-pill button, .back-pill button, .as-pill button')) {
     const r = el.getBoundingClientRect();
-    if (!r.width || x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+    if (!r.width || !points.some(([px, py]) => px >= r.left && px <= r.right && py >= r.top && py <= r.bottom)) continue;
     if (el.disabled || el.closest('[hidden]') || getComputedStyle(el).pointerEvents === 'none') continue;
     return el;
   }

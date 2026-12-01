@@ -576,6 +576,34 @@ window.addEventListener('fixa-installable', () => { if (view.key === 'library' &
 window.addEventListener('hashchange', onHashChange);
 window.addEventListener('offline', () => toast(t('offline')));
 
+// iPhone, приложение с экрана «Домой»: после поворота экрана туда и обратно Safari оставляет документ сдвинутым
+// на высоту строки состояния (visualViewport.offsetTop ≈ 59, а scrollY = 0). Нарисовано всё на месте, но касания
+// попадают на эти 59 px ниже — кнопки сверху «не нажимаются». Прокрутка «на то же место» возвращает его обратно.
+// Пока открыта клавиатура или экран увеличен двумя пальцами, сдвиг законный — не трогаем.
+export function fixStuckViewport() {
+  const vv = window.visualViewport;
+  if (!vv || Math.abs(vv.scale - 1) > 0.01 || innerHeight - vv.height > 150) return false;
+  const shift = document.body.getBoundingClientRect().top + window.scrollY;
+  if (Math.abs(vv.offsetTop) < 1 && Math.abs(vv.offsetLeft) < 1 && shift > -1) return false;
+  const y = Math.max(0, Math.round(window.scrollY));
+  window.scrollTo(0, y);
+  document.documentElement.scrollTop = y;
+  document.body.scrollTop = 0;
+  return true;
+}
+// Поворот «досчитывается» несколько кадров — проверяем сразу и ещё несколько раз
+let vvTimers = [];
+function scheduleViewportFix() {
+  vvTimers.forEach(clearTimeout);
+  fixStuckViewport();
+  vvTimers = [150, 400, 800, 1500].map((ms) => setTimeout(fixStuckViewport, ms));
+}
+window.addEventListener('resize', scheduleViewportFix);
+window.addEventListener('orientationchange', scheduleViewportFix);
+screen.orientation?.addEventListener?.('change', scheduleViewportFix);
+window.visualViewport?.addEventListener('resize', scheduleViewportFix);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleViewportFix(); });
+
 (async function start() {
   document.documentElement.lang = lang;
   applyLook();
