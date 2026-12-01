@@ -7,7 +7,7 @@ import { settings, setSetting, onSettings } from './settings.js';
 import { getDoc, getContent, putDoc } from './db.js';
 import { openFlow } from './flow.js';
 import { appearanceSheet } from './appearance.js';
-import { createPager } from './pager.js';
+import { createPager, controlAt } from './pager.js';
 import { startSession, bookFinished } from './stats.js';
 import { searchBook, snippet, rangesIn, paraHas, cleanPara, MAX_HITS } from './booksearch.js';
 
@@ -608,6 +608,9 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
 
   scroller.addEventListener('click', (e) => {
     if (e.target.closest('button,a') || getSelection()?.toString()) return;
+    // Касание пришло тексту, хотя сверху видна кнопка панели (iPhone после поворота экрана) — нажимаем её
+    const btn = controlAt(scroller, e.clientX, e.clientY);
+    if (btn) { btn.click(); return; }
     toggleChrome();
   });
 

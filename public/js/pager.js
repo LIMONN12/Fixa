@@ -8,6 +8,23 @@ import { h, haptic as buzz } from './ui.js';
 const SLIDE_MS = 300;
 const EASE = 'cubic-bezier(.22,.8,.24,1)';
 
+/**
+ * Видимая кнопка панели читалки в точке касания. На iPhone после поворота экрана Safari иногда оставляет
+ * панелям старую «область касаний»: кнопка видна, а касание уходит странице под ней (и та листается).
+ * Страница проверяет это сама и нажимает кнопку. Скрытая панель (pointer-events: none) не считается.
+ */
+export function controlAt(from, x, y) {
+  const view = from?.closest?.('.reader-view');
+  if (!view) return null;
+  for (const el of view.querySelectorAll('.rd-bar button, .rd-foot button, .find-pill button, .back-pill button, .as-pill button')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+    if (el.disabled || el.closest('[hidden]') || getComputedStyle(el).pointerEvents === 'none') continue;
+    return el;
+  }
+  return null;
+}
+
 export function createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start, mode, docLang, onTurned, onTurnStart, onRendered }) {
   const pages = h('div', { class: 'pg-pages rd-text', lang: docLang || null });
   const frame = h('div', { class: 'pg-frame' }, pages);
@@ -436,9 +453,11 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
       if (g.turn) g.turn.release(g.v);
       else if (g.rubber) { pages.style.transition = `transform 220ms ${EASE}`; place(); setTimeout(() => { pages.style.transition = ''; }, 240); }
     } else if (e.type === 'pointerup' && performance.now() - g.t0 < 500) {
-      // Тап: края — листать, центр — показать/скрыть панели
+      // Тап: края — листать, центр — показать/скрыть панели. Но если под пальцем видна кнопка панели — это она
+      const btn = controlAt(stage, e.clientX, e.clientY);
       const x = g.at.x / stage.clientWidth;
-      if (x < 0.28) go(-1, g.at);
+      if (btn) btn.click();
+      else if (x < 0.28) go(-1, g.at);
       else if (x > 0.72) go(1, g.at);
       else toggleChrome();
     }

@@ -248,6 +248,44 @@ await step('Книга из одной главы: поиск, ползунок 
   await closeSheets();
 });
 
+await step('Поворот экрана: касание кнопок панели, которое досталось странице, нажимает кнопку, а не листает', async () => {
+  // Так ведёт себя Safari на iPhone после поворота: кнопка видна, а касание получает страница под ней.
+  // В Chrome этого не повторить, поэтому касание отправляем странице напрямую — как сделал бы Safari.
+  const vp = page.viewportSize();
+  await page.setViewportSize({ width: vp.height, height: vp.width });
+  await page.waitForTimeout(500);
+  await page.setViewportSize(vp);
+  await page.waitForTimeout(600);
+  const before = await footPage();
+  const tapStageAt = (sel) => page.evaluate((sel) => {
+    const b = document.querySelector(sel).getBoundingClientRect();
+    const x = b.left + b.width / 2, y = b.top + b.height / 2;
+    const stage = document.querySelector('.pg-stage');
+    const o = { clientX: x, clientY: y, pointerId: 77, pointerType: 'touch', button: 0, isPrimary: true, bubbles: true };
+    stage.dispatchEvent(new PointerEvent('pointerdown', o));
+    stage.dispatchEvent(new PointerEvent('pointerup', o));
+  }, sel);
+  await tapStageAt('.rd-search-btn');
+  await page.waitForSelector('dialog .bs', { timeout: 3000 });
+  assert(await footPage() === before, 'страница не перелистнулась');
+  await closeSheets();
+  // Флажок внизу тоже
+  const was = await marked();
+  await tapStageAt('.rd-mark');
+  await page.waitForTimeout(300);
+  assert(await marked() !== was && await footPage() === before, 'флажок нажат, страница на месте');
+  await tapStageAt('.rd-mark');
+  await page.waitForTimeout(300);
+  // Спрятанная панель не перехватывает касания: край страницы листает
+  await page.evaluate(() => document.querySelector('.reader-view').classList.add('immersive'));
+  await page.waitForTimeout(350);
+  await tapStageAt('.rd-search-btn');
+  await page.waitForTimeout(500);
+  assert(await page.locator('dialog .bs').count() === 0, 'скрытая панель не открывает поиск');
+  await page.evaluate(() => document.querySelector('.reader-view').classList.remove('immersive'));
+  await closeSheets();
+});
+
 await step('Вышли из книги — экран снова может гаснуть', async () => {
   await page.click('.rd-bar [aria-label="Назад"]');
   await page.waitForSelector('.library .lib-main');
