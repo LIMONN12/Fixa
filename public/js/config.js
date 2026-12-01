@@ -2,7 +2,7 @@
 export const CONFIG = {
   appName: 'Fixa',
   version: '1.8',
-  // Основной адрес сайта. С других адресов (*.workers.dev) приложение предлагает перенести библиотеку сюда
+  // Основной адрес сайта (подпись на картинках «Поделиться»)
   homeHost: 'fixareading.com',
   // Страница поддержки на Patreon
   patreonUrl: 'https://www.patreon.com/fixareading',

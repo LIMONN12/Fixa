@@ -38,12 +38,11 @@ async function overview(c) {
   await flushMeters(c.db, true).catch(() => {});
   const t = now(), d1 = t - DAY, d7 = t - 7 * DAY, today = dayOf(t), from = today - 13;
   const q = (sql, ...a) => c.db.prepare(sql).bind(...a);
-  const [users, books, comments, sessions, transfers, daily, visitors, topBooks, topStorage, blocks] = (await c.db.batch([
+  const [users, books, comments, sessions, daily, visitors, topBooks, topStorage, blocks] = (await c.db.batch([
     q('SELECT COUNT(*) AS total, COALESCE(SUM(created > ?1), 0) AS d1, COALESCE(SUM(created > ?2), 0) AS d7, COALESCE(SUM(last_seen > ?3), 0) AS h1, COALESCE(SUM(last_seen > ?1), 0) AS a1, COALESCE(SUM(last_seen > ?2), 0) AS a7, COALESCE(SUM(banned > ?4), 0) AS banned, COALESCE(SUM(is_admin > 0), 0) AS staff FROM users', d1, d7, t - 3600, t),
     q("SELECT COUNT(*) AS total, COALESCE(SUM(visibility = 'public'), 0) AS pub, COALESCE(SUM(status = 'hidden'), 0) AS hidden, COALESCE(SUM(status = 'pending'), 0) AS pending, COALESCE(SUM(reports > 0), 0) AS reported, COALESCE(SUM(size + cover_size), 0) AS bytes, COALESCE(SUM(cover > 0), 0) AS covers, COALESCE(SUM(downloads), 0) AS downloads, COALESCE(SUM(likes), 0) AS likes, COALESCE(SUM(created > ?1), 0) AS d1, COALESCE(SUM(featured > 0), 0) AS featured FROM books", d1),
     q("SELECT COUNT(*) AS total, COALESCE(SUM(created > ?1), 0) AS d1, COALESCE(SUM(reports > 0 OR status = 'hidden'), 0) AS flagged FROM comments", d1),
     q('SELECT COUNT(*) AS total FROM sessions WHERE expires > ?1', t),
-    q('SELECT COALESCE(SUM(size), 0) AS bytes FROM transfers'),
     q('SELECT day, k, n FROM daily WHERE day >= ?1', from),
     q('SELECT COALESCE(SUM(day = ?1), 0) AS d1, COUNT(DISTINCT CASE WHEN day > ?1 - 7 THEN ip END) AS d7, COUNT(DISTINCT ip) AS d30, (SELECT COUNT(*) FROM visits v WHERE v.day = ?1 - 1) AS prev FROM visits WHERE day > ?1 - 30', today),
     q(`SELECT ${BOOK_COLS} FROM books b JOIN users u ON u.id = b.owner WHERE b.visibility = 'public' ORDER BY b.downloads DESC, b.likes DESC LIMIT 5`),
@@ -59,7 +58,7 @@ async function overview(c) {
   for (const r of uvDays) { const row = series[r.day - from]; if (row) row.uv = r.n; }
   // Чем пользуются за 30 дней: доли по дням использования (одно устройство в один день — один раз)
   const mix = Object.fromEntries((await c.db.prepare("SELECT k, SUM(n) AS n FROM daily WHERE day > ?1 - 30 AND (k = 'hello' OR k = 'app' OR k = 'new' OR k LIKE 'os\\_%' ESCAPE '\\' OR k LIKE 'lg\\_%' ESCAPE '\\') GROUP BY k").bind(today).all()).results.map((r) => [r.k, r.n]));
-  const used = (books[0]?.bytes || 0) + (transfers[0]?.bytes || 0);
+  const used = books[0]?.bytes || 0;
   return out(c, {
     users: users[0], books: books[0], comments: comments[0], sessions: sessions[0]?.total || 0, blocks: blocks[0]?.n || 0,
     people: { today: visitors[0]?.d1 || 0, yesterday: visitors[0]?.prev || 0, week: visitors[0]?.d7 || 0, month: visitors[0]?.d30 || 0 },

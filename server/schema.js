@@ -21,8 +21,6 @@ export const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS rl (key TEXT PRIMARY KEY, count INTEGER NOT NULL, reset INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS user_stats (user_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL)',
-  'CREATE TABLE IF NOT EXISTS transfers (id TEXT PRIMARY KEY, user_id TEXT, size INTEGER NOT NULL, chunks INTEGER NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL)',
-  'CREATE TABLE IF NOT EXISTS transfer_blobs (tid TEXT NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (tid, idx))',
   "CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, book_id TEXT NOT NULL, user_id TEXT NOT NULL, parent TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ok', reports INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)",
   'CREATE INDEX IF NOT EXISTS comments_book ON comments(book_id, created)',
   'CREATE INDEX IF NOT EXISTS comments_user ON comments(user_id, created)',
@@ -71,6 +69,9 @@ const MIGRATIONS = [
   // и индексы для «Похожих книг» на странице книги
   [2, 'CREATE INDEX IF NOT EXISTS books_author ON books(author)'],
   [2, 'CREATE INDEX IF NOT EXISTS books_genre ON books(genre, likes)'],
+  // 3: перенос со старого адреса больше не нужен — его таблицы удаляются
+  [3, 'DROP TABLE IF EXISTS transfer_blobs'],
+  [3, 'DROP TABLE IF EXISTS transfers'],
 ];
 const VERSION = Math.max(...MIGRATIONS.map(([v]) => v));
 

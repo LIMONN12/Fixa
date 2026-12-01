@@ -140,9 +140,11 @@ test('обложки: личные книги, скрытые книги, мод
   assert.equal((await other.cl.call('DELETE', `/api/books/${own}/cover`)).status, 404);
 });
 
-test('обновление базы: старая база получает столбцы обложек', async () => {
+test('обновление базы: старая база получает столбцы обложек и теряет таблицы переноса', async () => {
   const db = createD1();
   for (const sql of SCHEMA.filter((s) => !s.includes('covers'))) db.raw.exec(sql);
+  db.raw.exec("CREATE TABLE transfers (id TEXT PRIMARY KEY, user_id TEXT, size INTEGER NOT NULL, chunks INTEGER NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL)");
+  db.raw.exec("CREATE TABLE transfer_blobs (tid TEXT NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (tid, idx))");
   db.raw.exec("INSERT INTO meta (k, v) VALUES ('schema_v', '1')");
   // Столбцы первой версии уже есть
   for (const sql of ["ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0", "ALTER TABLE books ADD COLUMN genre TEXT NOT NULL DEFAULT ''"]) db.raw.exec(sql);
@@ -150,6 +152,7 @@ test('обновление базы: старая база получает ст
   const cols = db.raw.prepare('PRAGMA table_info(books)').all().map((c) => c.name);
   assert.ok(cols.includes('cover') && cols.includes('cover_size'));
   assert.ok(!cols.includes('featured'), 'миграции первой версии не повторялись');
-  assert.equal(db.raw.prepare("SELECT v FROM meta WHERE k = 'schema_v'").get().v, '2');
+  assert.equal(db.raw.prepare("SELECT v FROM meta WHERE k = 'schema_v'").get().v, '3');
   assert.ok(db.raw.prepare("SELECT name FROM sqlite_master WHERE name = 'covers'").get());
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'transfer%'").get().n, 0, 'таблицы переноса удалены');
 });

@@ -257,48 +257,6 @@ test('частота регистраций с одного адреса огр�
   assert.equal(last.status, 429);
 });
 
-test('перенос на новый адрес: код, библиотека и вход в профиль', async () => {
-  const env = newEnv();
-  const auth = await softAuthenticator(RP);
-  const old = client(env);
-  assert.equal((await register(old, auth, { handle: 'mover' })).status, 200);
-  const backup = gzipSync(Buffer.from(JSON.stringify({ app: 'fixa', v: 1, books: [], pad: 'x'.repeat(2_500_000) })));
-  const big = new Uint8Array(2_600_000); big.set(backup); // несколько кусков
-  big.set(gzipSync(Buffer.from('y'.repeat(10))).subarray(0, 2), 0);
-  const up = await old.call('POST', '/api/transfer', big);
-  assert.equal(up.status, 201);
-  assert.match(up.data.code, /^[A-HJ-NP-Z2-9]{10}$/);
-  assert.equal(up.data.withProfile, true);
-
-  const fresh = client(env);
-  assert.equal((await fresh.call('POST', '/api/transfer/claim', { code: 'AAAAA-AAAAA' })).status, 404);
-  const pretty = up.data.code.slice(0, 5).toLowerCase() + '-' + up.data.code.slice(5);
-  const got = await fresh.call('POST', '/api/transfer/claim', { code: pretty });
-  assert.equal(got.status, 200);
-  assert.deepEqual(Buffer.from(got.data), Buffer.from(big));
-  assert.equal(got.res.headers.get('X-Fixa-Session'), '1');
-  const me = await fresh.call('GET', '/api/me');
-  assert.equal(me.data.user.handle, 'mover');
-
-  // Второй раз данные отдаются, но вход — нет
-  const other = client(env);
-  const again = await other.call('POST', '/api/transfer/claim', { code: up.data.code });
-  assert.equal(again.status, 200);
-  assert.equal(again.res.headers.get('X-Fixa-Session'), null);
-  assert.equal((await other.call('GET', '/api/me')).status, 401);
-
-  assert.equal((await fresh.call('POST', '/api/transfer/done', { code: up.data.code })).status, 200);
-  assert.equal((await fresh.call('POST', '/api/transfer/claim', { code: up.data.code })).status, 404);
-
-  const anon = client(env);
-  const bad = await anon.call('POST', '/api/transfer', new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]));
-  assert.equal(bad.status, 400);
-  assert.equal((await anon.call('POST', '/api/transfer', gzipSync(Buffer.from('{}')))).status, 400); // не наш формат
-  const anonUp = await anon.call('POST', '/api/transfer', gzipSync(Buffer.from('{"app":"fixa","v":1,"books":[]}')));
-  assert.equal(anonUp.status, 201);
-  assert.equal(anonUp.data.withProfile, false);
-});
-
 test('www-адрес перенаправляется на основной', async () => {
   const res = await worker.fetch(new Request('https://www.fixareading.com/legal/terms.html?a=1'), newEnv(), { waitUntil() {} });
   assert.equal(res.status, 301);
@@ -322,14 +280,15 @@ test('статистика и достижения хранятся в проф�
   assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM user_stats').get().n, 0);
 });
 
-test('перенос нельзя создать на основном адресе; общий потолок места', async () => {
+test('общий потолок места; переноса со старого адреса больше нет', async () => {
   const env = newEnv({ STORAGE_CAP_MB: '20' });
-  const body = gzipSync(Buffer.from('{"app":"fixa","v":1,"books":[]}'));
-  const main = await worker.fetch(new Request('https://fixareading.com/api/transfer', { method: 'POST', headers: { 'X-Fixa': '1', Origin: 'https://fixareading.com', 'CF-Connecting-IP': '9.9.9.9' }, body }), env, { waitUntil() {} });
-  assert.equal(main.status, 403);
+  const cl0 = client(env);
+  for (const path of ['/api/transfer', '/api/transfer/claim', '/api/transfer/done']) {
+    assert.equal((await cl0.call('POST', path, { code: 'AAAAAAAAAA' })).status, 404, path);
+  }
   // Почти полная база: новая книга не влезает в общий потолок
-  env.DB.raw.prepare("INSERT INTO books (id, owner, title, size, chunks, visibility, created, updated) VALUES ('fillerbook1', 'x', 't', 20971500, 0, 'private', 0, 0)").run();
   const { cl } = await user(env, 'olga');
+  env.DB.raw.prepare("INSERT INTO books (id, owner, title, size, chunks, visibility, created, updated) VALUES ('fillerbook1', 'x', 't', 20971500, 0, 'private', 0, 0)").run();
   const r = await upload(cl, 'Не влезет');
   assert.equal(r.status, 507);
   assert.equal(r.data.error, 'server_full');

@@ -757,11 +757,6 @@ dialog.sheet.peek .sheet-panel { max-height: 58vh; box-shadow: 0 -10px 40px rgb(
 }
 
 /* Переезд на основной адрес */
-.move-banner { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
-.move-code { font: 700 28px/1.2 ui-monospace, 'SF Mono', Menlo, monospace; letter-spacing: .12em; text-align: center; padding: 16px 12px; margin: 4px 0 12px; border-radius: 14px; background: var(--surface-2, rgba(127,127,127,.12)); user-select: all; -webkit-user-select: all; }
-.move-input { text-align: center; font: 600 22px/1.2 ui-monospace, 'SF Mono', Menlo, monospace; letter-spacing: .1em; text-transform: uppercase; margin-bottom: 12px; }
-.move .btn.big + .btn.big { margin-top: 8px; }
-.move a.btn { text-decoration: none; }
 .support-mail { margin-top: 14px; text-align: center; }
 
 /* Клавиатура открыта (поле ввода в фокусе): нижняя панель и кнопка «Добавить» не перекрывают текст — особенно на Android */

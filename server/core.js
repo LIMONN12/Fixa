@@ -8,9 +8,6 @@ export const CHUNK = 1000 * 1000;         // строка D1 — не больш
 export const REPORTS_TO_HIDE = 3;         // столько разных жалоб — и книга скрывается до решения модератора
 export const MAX_COVER_S = 64 * 1024;   // обложка для списков
 export const MAX_COVER_L = 256 * 1024;  // обложка для страницы книги
-export const MAX_TRANSFER = 50 * 1024 * 1024; // резервная копия при переезде на новый адрес
-export const TRANSFER_HOURS = 24;
-export const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // без похожих 0/O и 1/I
 export const REASONS = ['copyright', 'illegal', 'spam', 'other'];
 export const GENRES = ['fiction', 'classics', 'fantasy', 'scifi', 'detective', 'romance', 'adventure', 'nonfiction', 'science', 'history', 'psychology', 'business', 'education', 'kids', 'poetry', 'other'];
 export const RESERVED = new Set(['admin', 'administrator', 'api', 'fixa', 'support', 'help', 'me', 'portal', 'root', 'system', 'moderator', 'mod', 'official', 'settings', 'null', 'undefined']);
@@ -29,7 +26,7 @@ export const FOREVER = 4102444800; // 2100 год — «бессрочно»
 export const quota = (env, site, user) => Math.max(1, Number(user?.quota_mb) || Number(site?.quotaMb) || Number(env.QUOTA_MB) || 50) * 1024 * 1024;
 // Общий потолок для книг и переносов: бесплатная база D1 — 500 МБ, оставляем запас под профили и служебные таблицы
 export const storageCap = (env) => Math.max(20, Number(env.STORAGE_CAP_MB) || 400) * 1024 * 1024;
-export const MAX_IP_UPLOAD = 200 * 1024 * 1024; // в сутки с одного адреса — книги и переносы вместе
+export const MAX_IP_UPLOAD = 200 * 1024 * 1024; // в сутки с одного адреса: книги и обложки
 export const MAX_LIST_OFFSET = 600;
 export const clampInt = (v, min, max) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min; };
 export const randomOf = (arr) => arr[crypto.getRandomValues(new Uint8Array(1))[0] % arr.length];
@@ -113,7 +110,7 @@ export async function limit(c, key, max, windowSec, quiet = false, amount = 1) {
 
 /** Хватит ли места в базе: книги + переносы не должны упереться в лимит D1 */
 export async function checkCapacity(c, add) {
-  const row = await c.db.prepare('SELECT (SELECT COALESCE(SUM(size + cover_size), 0) FROM books) + (SELECT COALESCE(SUM(size), 0) FROM transfers) AS used').first();
+  const row = await c.db.prepare('SELECT COALESCE(SUM(size + cover_size), 0) AS used FROM books').first();
   if ((row?.used || 0) + add > storageCap(c.env)) throw new HttpError(507, 'server_full');
 }
 
@@ -303,8 +300,6 @@ export async function cleanup(db) {
   const t = now(), today = dayOf(t);
   await db.batch(['challenges', 'sessions', 'blocks'].map((tbl) => db.prepare(`DELETE FROM ${tbl} WHERE expires < ?1`).bind(t))
     .concat(db.prepare('DELETE FROM rl WHERE reset < ?1').bind(t))
-    .concat(db.prepare('DELETE FROM transfer_blobs WHERE tid IN (SELECT id FROM transfers WHERE expires < ?1)').bind(t))
-    .concat(db.prepare('DELETE FROM transfers WHERE expires < ?1').bind(t))
     .concat(db.prepare('DELETE FROM log WHERE t < ?1').bind(t - 30 * DAY))
     .concat(db.prepare('DELETE FROM notes WHERE created < ?1').bind(t - 90 * DAY))
     // Хэши адресов по дням живут 31 день (для «людей за неделю и месяц»), потом остаётся только число за день
