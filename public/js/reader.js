@@ -90,6 +90,18 @@ export async function renderReader(root, id, ctx) {
     h('button', { class: 'as-btn', 'aria-label': t('dismiss'), onClick: () => hideBack() }, icon('close', 18)));
   const view = h('div', { class: 'reader-view' }, body, foot, bar, asPill, findPill, backPill, dimmer);
   view.addEventListener('pointerdown', () => { if (!asPill.hidden) wake(); }, { passive: true });
+  // iPhone: свайп от самого края экрана — это системный жест «Назад», и он закрывал книгу вместо того,
+  // чтобы листать. Касание, начавшееся у края (не на кнопке), забираем себе — так Safari не начинает свой жест
+  // (работает с iOS 13.4). Страница при этом листается как обычно: она слушает pointer-события.
+  // В «Ленте» правый край не трогаем, чтобы там по-прежнему можно было прокручивать; левый — 24 px.
+  view.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    const x = e.touches[0].clientX;
+    const left = x < 24, right = x > innerWidth - 24 && settings.pageTurn !== 'scroll';
+    if (!left && !right) return;
+    if (e.target.closest?.('button, a, input, select, textarea, label, [role="slider"], dialog')) return;
+    e.preventDefault();
+  }, { passive: false });
   root.replaceChildren(view);
 
   // Язык текста нужен браузеру для правильных переносов слов

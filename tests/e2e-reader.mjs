@@ -319,6 +319,37 @@ await step('Поворот экрана: касание кнопок панел�
   await closeSheets();
 });
 
+await step('Свайп от левого края листает назад, а не закрывает книгу (жест «Назад» iPhone)', async () => {
+  const cdp = await ctx.newCDPSession(page);
+  const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y]) => ({ x, y })) });
+  await page.evaluate(() => { window.__ts = []; addEventListener('touchstart', (e) => window.__ts.push(e.defaultPrevented)); });
+  if (await footPage() < 2) await turn(1);
+  const before = await footPage();
+  const hash = await page.evaluate(() => location.hash);
+  assert(before >= 2, 'нужна вторая страница: ' + before);
+  await touch('touchStart', [[2, 430]]);
+  for (let i = 1; i <= 10; i++) { await touch('touchMove', [[2 + i * 30, 432]]); await page.waitForTimeout(16); }
+  await touch('touchEnd', []);
+  await page.waitForTimeout(800);
+  assert(await page.evaluate(() => window.__ts[0]) === true, 'касание у края забрано у системного жеста');
+  assert(await page.evaluate(() => location.hash) === hash, 'книга не закрылась');
+  assert(await footPage() === before - 1, `листнули назад: ${before} → ${await footPage()}`);
+  // У правого края (листать вперёд) — то же
+  const W = await page.evaluate(() => innerWidth);
+  await touch('touchStart', [[W - 2, 430]]);
+  for (let i = 1; i <= 10; i++) { await touch('touchMove', [[W - 2 - i * 30, 432]]); await page.waitForTimeout(16); }
+  await touch('touchEnd', []);
+  await page.waitForTimeout(800);
+  assert(await footPage() === before && await page.evaluate(() => window.__ts[1]) === true, `вперёд с правого края: стр. ${await footPage()}`);
+  // Посередине экрана и на кнопке «Назад» у края — ничего не перехватываем
+  await touch('touchStart', [[200, 430]]); await touch('touchCancel', []);
+  const back = await page.locator('.rd-bar [aria-label="Назад"]').boundingBox();
+  await touch('touchStart', [[back.x + 4, back.y + back.height / 2]]); await touch('touchCancel', []);
+  assert(await page.evaluate(() => JSON.stringify(window.__ts.slice(2))) === '[false,false]', 'середина и кнопка: ' + await page.evaluate(() => JSON.stringify(window.__ts)));
+  await page.waitForTimeout(300);
+  await cdp.detach();
+});
+
 await step('Вышли из книги — экран снова может гаснуть', async () => {
   await page.click('.rd-bar [aria-label="Назад"]');
   await page.waitForSelector('.library .lib-main');
