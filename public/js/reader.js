@@ -50,7 +50,9 @@ export async function renderReader(root, id, ctx) {
   // Флажок закладки — в подвале: он виден и тогда, когда верхняя панель спрятана
   const markBtn = h('button', { class: 'rd-mark', 'aria-pressed': 'false', 'aria-label': t('bookmarkAdd'), onClick: () => toggleMark() }, icon('bookmark', 18));
   const footPage = h('span', { class: 'rd-foot-page' });
-  const foot = h('footer', { class: 'rd-foot' }, h('span', { class: 'rd-foot-ch' }), h('span', { class: 'rd-foot-right' }, markBtn, footPage));
+  // Цитата-картинка: выделенный текст (в режиме прокрутки) или абзац с текущей страницы
+  const quoteBtn = h('button', { class: 'rd-quote', 'aria-label': t('quoteTitle'), onClick: () => openQuote() }, icon('quote', 18));
+  const foot = h('footer', { class: 'rd-foot' }, h('span', { class: 'rd-foot-ch' }), h('span', { class: 'rd-foot-right' }, quoteBtn, markBtn, footPage));
   const dimmer = h('div', { class: 'rd-dimmer', 'aria-hidden': 'true' });
   // Панель автопрокрутки: скорость в словах в минуту, касание экрана ставит на паузу
   const asSpeed = h('span', { class: 'as-speed' });
@@ -163,6 +165,22 @@ export async function renderReader(root, id, ctx) {
   // Закладки лежат в самой книге (и попадают в резервную копию): [{ ch, p, at, text }]
   const marks = () => (Array.isArray(doc.bookmarks) ? doc.bookmarks : (doc.bookmarks = []));
   const pageRange = () => layout?.pageRange?.() || { ch: pos.ch, from: pos.p, to: pos.p };
+  async function openQuote() {
+    const sel = getSelection();
+    const picked = sel && !sel.isCollapsed && body.contains(sel.anchorNode) ? sel.toString().trim() : '';
+    const m = await import('./quote.js');
+    const meta = { title: doc.title, author: doc.author || '' };
+    if (picked.length > 1) { sel.removeAllRanges(); return m.quoteSheet({ text: picked, ...meta }); }
+    // Абзацы, которые сейчас на экране (в том числе продолжение абзаца с прошлой страницы)
+    const paras = [];
+    for (const [el, c, p] of layout?.paras?.() || []) {
+      const seen = [...el.getClientRects()].some((r) => r.width > 1 && r.right > 4 && r.left < innerWidth - 4 && r.bottom > 40 && r.top < innerHeight - 40);
+      const text = seen ? cleanPara(chapters[c]?.paras[p] || '').trim() : '';
+      if (text.length > 1) paras.push(text);
+    }
+    if (paras.length === 1) m.quoteSheet({ text: paras[0], ...meta });
+    else if (paras.length) m.pickQuote({ paras, ...meta });
+  }
   const marksHere = () => { const r = pageRange(); return marks().filter((m) => m.ch === r.ch && m.p >= r.from && m.p <= r.to); };
   function paintMark() {
     const on = marksHere().length > 0;
@@ -224,7 +242,11 @@ export async function renderReader(root, id, ctx) {
   }
   mountLayout();
 
-  const relayout = debounce(() => layout.relayout(), 120);
+  // Место чтения запоминаем в момент изменения настройки — до того, как текст перестроится:
+  // после перестройки «верхний абзац» на экране уже другой, и место уезжало бы
+  let anchorPos = null;
+  const relayoutNow = debounce(() => { const at = anchorPos; anchorPos = null; layout.relayout(at); }, 120);
+  const relayout = () => { if (!anchorPos) anchorPos = { ...pos }; relayoutNow(); };
   const off = onSettings((key) => {
     if (key === 'pageTurn') { mountLayout(); return; }
     if (key === 'bionic') bionicBtn.setAttribute('aria-pressed', String(settings.bionic));
@@ -489,14 +511,29 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
   const io = new IntersectionObserver((entries) => {
     for (const e of entries) e.isIntersecting ? visible.add(e.target) : visible.delete(e.target);
     let top = null, topY = Infinity;
+    // Абзац, от которого видна лишь последняя строчка у верхнего края, — уже прочитан
+    const line = scroller.getBoundingClientRect().top + 84;
     for (const el of visible) {
       if (!el.isConnected) { visible.delete(el); continue; }
-      const y = el.getBoundingClientRect().top;
-      if (y < topY) { topY = y; top = el; }
+      const r = el.getBoundingClientRect();
+      if (r.bottom < line && visible.size > 1) continue;
+      if (r.top < topY) { topY = r.top; top = el; }
     }
-    if (top) { topCh = Number(top.dataset.ch); setPos(topCh, Number(top.dataset.p)); }
+    if (top) { topCh = Number(top.dataset.ch); last = { ch: topCh, p: Number(top.dataset.p) }; setPos(last.ch, last.p); }
   }, { root: scroller, rootMargin: '-60px 0px -60% 0px' });
-  let topCh = start.ch;
+  let topCh = start.ch, last = null;
+  // Поворот экрана: текст переносится по-новому, а прокрутка в пикселях остаётся прежней — возвращаем абзац наверх.
+  // ResizeObserver срабатывает раньше IntersectionObserver, поэтому last ещё указывает на прежний абзац.
+  let lastW = scroller.clientWidth;
+  const ro = new ResizeObserver(() => {
+    const w = scroller.clientWidth;
+    if (!w || Math.abs(w - lastW) < 2) return;
+    lastW = w;
+    if (!last || auto) return;
+    const el = article.querySelector(`p[data-ch="${last.ch}"][data-p="${last.p}"]`);
+    if (el) scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 90;
+  });
+  ro.observe(scroller);
   const observe = (sec) => sec.querySelectorAll('p[data-p]').forEach((p) => io.observe(p));
   const unobserve = (sec) => sec.querySelectorAll('p[data-p]').forEach((p) => { io.unobserve(p); visible.delete(p); });
 
@@ -666,16 +703,16 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
       }
       return to < 0 ? null : { ch: topCh, from, to };
     },
-    relayout() {
-      // Перерисовка с сохранением абзаца
-      const top = [...visible].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
-      if (top) cur = { ch: Number(top.dataset.ch), p: Number(top.dataset.p) };
+    relayout(at) {
+      // Перерисовка с сохранением абзаца, на котором читали до изменения
+      if (at) cur = at;
+      else if (last) cur = last;
       jumpTo(cur.ch, cur.p);
     },
     onKey(e) {
       if (e.key === ' ' || e.key === 'PageDown' || e.key === 'ArrowDown') { e.preventDefault(); scroller.scrollBy({ top: (e.shiftKey ? -1 : 1) * scroller.clientHeight * 0.85, behavior: 'smooth' }); }
       else if (e.key === 'PageUp' || e.key === 'ArrowUp') { e.preventDefault(); scroller.scrollBy({ top: -scroller.clientHeight * 0.85, behavior: 'smooth' }); }
     },
-    destroy() { stopAuto(); io.disconnect(); endIo.disconnect(); doneIo.disconnect(); unsub(); },
+    destroy() { stopAuto(); io.disconnect(); ro.disconnect(); endIo.disconnect(); doneIo.disconnect(); unsub(); },
   };
 }

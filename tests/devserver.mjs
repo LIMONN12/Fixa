@@ -5,6 +5,7 @@ import { join, extname, normalize } from 'node:path';
 import { installMockWeb } from './mockweb.mjs';
 import { createD1 } from './d1shim.mjs';
 import { handlePortal } from '../server/portal.js';
+import { bookPage, BOOK_PATH } from '../server/share.js';
 
 const ROOT = new URL('../public/', import.meta.url).pathname;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -43,6 +44,15 @@ export async function startServer(port = 0, envExtra = {}) {
         out.headers.forEach((v, k) => { outHeaders[k] = k === 'set-cookie' ? v.replace(/; Secure/i, '') : v; });
         res.writeHead(out.status, outHeaders);
         return res.end(Buffer.from(await out.arrayBuffer()));
+      }
+      if (BOOK_PATH.test(url.pathname)) {
+        const out = await bookPage(new Request(url), { ...env, ASSETS: { fetch: async () => new Response(await readFile(join(ROOT, 'index.html'))) } });
+        const hs = {};
+        out.headers.forEach((v, k) => { hs[k] = v; });
+        delete hs['strict-transport-security'];
+        if (hs['content-security-policy']) hs['content-security-policy'] = hs['content-security-policy'].replace('; upgrade-insecure-requests', '');
+        res.writeHead(out.status, hs);
+        return res.end(await out.text());
       }
       let path = decodeURIComponent(url.pathname);
       if (path.endsWith('/')) path += 'index.html';

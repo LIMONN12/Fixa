@@ -1,6 +1,7 @@
 // Облако: книги и места чтения в профиле. Загрузка, скачивание, синхронизация прогресса.
 import { api, cachedMe, ApiError } from './api.js';
-import { listDocs, getContent, putDoc, getDoc } from './db.js';
+import { listDocs, getContent, putDoc, getDoc, getCover } from './db.js';
+import { coverPair } from './covers.js';
 import { settings } from './settings.js';
 import { stats, mergeStats } from './stats.js';
 import { sanitizeBook } from './importers/index.js';
@@ -66,6 +67,8 @@ export async function publishDoc(doc, meta) {
       doc.cloudId = fresh.cloudId; doc.cloudOwn = true;
       if (meta.visibility === 'public') doc.publishedAt = Date.now();
       await putDoc(doc);
+      // Книга лежала в облаке ещё без обложки — отправляем её сейчас, чтобы в портале она была сразу
+      if (fresh.cover && !r.book.cover && !r.book.coverOff) await uploadCover(fresh.cloudId, doc.id).then((v) => { if (v) r.book.cover = v; }).catch(() => {});
       return r.book;
     } catch (e) { if (e.status !== 404) throw e; }
   }
@@ -84,11 +87,35 @@ async function upload(doc, { visibility = 'private', title = doc.title, author =
   doc.cloudOwn = true;
   if (visibility === 'public') doc.publishedAt = Date.now();
   await putDoc(doc);
+  // Обложка — отдельным запросом: если не получится, книга всё равно опубликована, а обложка догрузится при синхронизации
+  if (doc.cover) await uploadCover(res.book.id, doc.id).then((v) => { if (v) res.book.cover = v; }).catch(() => {});
   return res.book;
 }
 
-/** Скачать книгу из облака/портала. onProgress(0..1) */
-export async function fetchBook(id, size = 0, onProgress) {
+/** Отправить обложку своей книги в профиль: две JPEG-картинки одним запросом */
+export async function uploadCover(cloudId, docId) {
+  const blob = await getCover(docId).catch(() => null);
+  const pair = blob && await coverPair(blob);
+  if (!pair) return 0;
+  const res = await api(`/api/books/${encodeURIComponent(cloudId)}/cover`, {
+    method: 'PUT', body: new Blob([pair.small, pair.large]),
+    headers: { 'X-Fixa-Split': String(pair.small.size), 'Content-Type': 'application/octet-stream' },
+  });
+  return res.cover || 0;
+}
+
+/** Обложка книги из портала для сохранения на устройстве */
+async function fetchCover(id, v) {
+  if (!(v > 0)) return null;
+  try {
+    const res = await api(`/api/books/${encodeURIComponent(id)}/cover?v=${v}`, { raw: true });
+    const blob = await res.blob();
+    return blob.size ? { blob } : null;
+  } catch { return null; }
+}
+
+/** Скачать книгу из облака/портала вместе с обложкой (cover — её версия). onProgress(0..1) */
+export async function fetchBook(id, size = 0, onProgress, cover = 0) {
   const res = await api(`/api/books/${encodeURIComponent(id)}/content`, { raw: true });
   const total = Number(res.headers.get('Content-Length')) || size || 0;
   const reader = res.body.getReader();
@@ -102,7 +129,10 @@ export async function fetchBook(id, size = 0, onProgress) {
     if (total) onProgress?.(Math.min(1, got / total));
   }
   const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
-  return parseBook(JSON.parse(await gunzipText(bytes)));
+  const book = parseBook(JSON.parse(await gunzipText(bytes)));
+  const pic = await fetchCover(id, cover);
+  if (pic) book.cover = pic;
+  return book;
 }
 
 export async function localByCloudId(id) {
@@ -179,6 +209,7 @@ export async function syncNow({ upload = settings.cloudSync } = {}) {
         await putDoc(d);
       }
     }
+    await backfillCovers(lib.books, byCloud);
     cloudState.missing = lib.books.filter((b) => !byCloud.has(b.id));
     cloudState.storage = lib.storage;
     cloudState.quota = lib.quota;
@@ -194,12 +225,25 @@ export async function syncNow({ upload = settings.cloudSync } = {}) {
 }
 
 /** Скачать из облака книги, которых нет на этом устройстве */
+// Обложки своих книг, опубликованных до того, как портал стал их хранить. За один раз — немного,
+// и каждую книгу пробуем не чаще раза за запуск приложения.
+const coverTried = new Set();
+async function backfillCovers(books, byCloud) {
+  const me = cachedMe()?.handle;
+  const todo = books.filter((b) => b.owner?.handle === me && !b.cover && !b.coverOff && byCloud.get(b.id)?.cover && !coverTried.has(b.id)).slice(0, 6);
+  for (const b of todo) {
+    coverTried.add(b.id);
+    try { await uploadCover(b.id, byCloud.get(b.id).id); }
+    catch (e) { if (['quota', 'server_full', 'rate_limited', 'banned', 'blocked', 'readonly', 'offline'].includes(e.code)) break; }
+  }
+}
+
 export async function restoreMissing(saveBook, onProgress) {
   const list = [...cloudState.missing];
   let n = 0;
   for (const b of list) {
     try {
-      const book = await fetchBook(b.id, b.size);
+      const book = await fetchBook(b.id, b.size, undefined, b.cover);
       const doc = await saveBook(book, false, { cloudId: b.id, cloudOwn: b.owner?.handle === cachedMe()?.handle, source: 'cloud' });
       if (doc && b.progress?.pos) {
         doc.pos = b.progress.pos; doc.progress = b.progress.pct; doc.posAt = doc.syncedPosAt = b.progress.updated;

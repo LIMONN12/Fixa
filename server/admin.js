@@ -3,7 +3,7 @@
 // администратор (is_admin = 1) — ещё и с ролями, настройками и удалением профилей.
 import {
   DAY, FOREVER, HttpError, now, clampInt, out, text, readBody, requireMod, requireAdmin, isStaff, quota, storageCap,
-  BOOK_COLS, bookOut, deleteBookStmts, deleteUserStmts, getSite, saveSite, SITE_DEFAULTS, forgetBlocks, logEvent,
+  BOOK_COLS, bookOut, bookBytes, deleteBookStmts, deleteUserStmts, getSite, saveSite, SITE_DEFAULTS, forgetBlocks, logEvent,
   flushMeters, dayOf, cleanup, likePattern,
 } from './core.js';
 import { removeCommentStmts } from './social.js';
@@ -40,7 +40,7 @@ async function overview(c) {
   const q = (sql, ...a) => c.db.prepare(sql).bind(...a);
   const [users, books, comments, sessions, transfers, daily, visitors, topBooks, topStorage, blocks] = (await c.db.batch([
     q('SELECT COUNT(*) AS total, COALESCE(SUM(created > ?1), 0) AS d1, COALESCE(SUM(created > ?2), 0) AS d7, COALESCE(SUM(last_seen > ?3), 0) AS h1, COALESCE(SUM(last_seen > ?1), 0) AS a1, COALESCE(SUM(last_seen > ?2), 0) AS a7, COALESCE(SUM(banned > ?4), 0) AS banned, COALESCE(SUM(is_admin > 0), 0) AS staff FROM users', d1, d7, t - 3600, t),
-    q("SELECT COUNT(*) AS total, COALESCE(SUM(visibility = 'public'), 0) AS pub, COALESCE(SUM(status = 'hidden'), 0) AS hidden, COALESCE(SUM(status = 'pending'), 0) AS pending, COALESCE(SUM(reports > 0), 0) AS reported, COALESCE(SUM(size), 0) AS bytes, COALESCE(SUM(downloads), 0) AS downloads, COALESCE(SUM(likes), 0) AS likes, COALESCE(SUM(created > ?1), 0) AS d1, COALESCE(SUM(featured > 0), 0) AS featured FROM books", d1),
+    q("SELECT COUNT(*) AS total, COALESCE(SUM(visibility = 'public'), 0) AS pub, COALESCE(SUM(status = 'hidden'), 0) AS hidden, COALESCE(SUM(status = 'pending'), 0) AS pending, COALESCE(SUM(reports > 0), 0) AS reported, COALESCE(SUM(size + cover_size), 0) AS bytes, COALESCE(SUM(cover > 0), 0) AS covers, COALESCE(SUM(downloads), 0) AS downloads, COALESCE(SUM(likes), 0) AS likes, COALESCE(SUM(created > ?1), 0) AS d1, COALESCE(SUM(featured > 0), 0) AS featured FROM books", d1),
     q("SELECT COUNT(*) AS total, COALESCE(SUM(created > ?1), 0) AS d1, COALESCE(SUM(reports > 0 OR status = 'hidden'), 0) AS flagged FROM comments", d1),
     q('SELECT COUNT(*) AS total FROM sessions WHERE expires > ?1', t),
     q('SELECT COALESCE(SUM(size), 0) AS bytes FROM transfers'),
@@ -113,7 +113,7 @@ const noteStmt = (c, userId, kind, bookId, info) => c.db.prepare('INSERT INTO no
 async function bookAction(c, id) {
   requireMod(c);
   const { action } = await readBody(c);
-  const b = await c.db.prepare('SELECT id, owner, size, title, status, featured FROM books WHERE id = ?1').bind(id).first();
+  const b = await c.db.prepare('SELECT id, owner, size, cover_size, title, status, featured FROM books WHERE id = ?1').bind(id).first();
   if (!b) throw new HttpError(404, 'not_found');
   const mine = b.owner === c.user.id;
   if (action === 'restore') {
@@ -127,9 +127,16 @@ async function bookAction(c, id) {
   } else if (action === 'hide') {
     await c.db.prepare("UPDATE books SET status = 'hidden' WHERE id = ?1").bind(id).run();
   } else if (action === 'remove') {
-    const stmts = [...deleteBookStmts(c.db, id), c.db.prepare('UPDATE users SET storage = MAX(0, storage - ?1) WHERE id = ?2').bind(b.size, b.owner)];
+    const stmts = [...deleteBookStmts(c.db, id), c.db.prepare('UPDATE users SET storage = MAX(0, storage - ?1) WHERE id = ?2').bind(bookBytes(b), b.owner)];
     if (!mine) stmts.push(noteStmt(c, b.owner, 'removed', '', b.title));
     await c.db.batch(stmts);
+  } else if (action === 'uncover') {
+    // Убрать обложку; владелец не сможет загрузить её снова
+    await c.db.batch([
+      c.db.prepare('DELETE FROM covers WHERE book_id = ?1').bind(id),
+      c.db.prepare('UPDATE books SET cover = -2, cover_size = 0 WHERE id = ?1').bind(id),
+      c.db.prepare('UPDATE users SET storage = MAX(0, storage - ?1) WHERE id = ?2').bind(b.cover_size || 0, b.owner),
+    ]);
   } else if (action === 'feature' || action === 'unfeature') {
     const on = action === 'feature';
     const stmts = [c.db.prepare('UPDATE books SET featured = ?1 WHERE id = ?2').bind(on ? now() : 0, id)];
@@ -384,7 +391,7 @@ async function maintenance(c) {
   else if (action === 'recount') {
     // Пересчитать счётчики по настоящим данным — если что-то разошлось
     await c.db.batch([
-      c.db.prepare('UPDATE users SET storage = (SELECT COALESCE(SUM(size), 0) FROM books WHERE owner = users.id), followers = (SELECT COUNT(*) FROM follows WHERE target = users.id)'),
+      c.db.prepare('UPDATE users SET storage = (SELECT COALESCE(SUM(size + cover_size), 0) FROM books WHERE owner = users.id), followers = (SELECT COUNT(*) FROM follows WHERE target = users.id)'),
       c.db.prepare("UPDATE books SET likes = (SELECT COUNT(*) FROM likes WHERE book_id = books.id), comments = (SELECT COUNT(*) FROM comments WHERE book_id = books.id AND status = 'ok'), reports = (SELECT COUNT(*) FROM reports WHERE book_id = books.id)"),
     ]);
   } else throw new HttpError(400, 'bad_action');

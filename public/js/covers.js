@@ -5,7 +5,7 @@ import { getCover } from './db.js';
 const MAX_W = 420;
 
 /** Картинка (байты/Blob) → JPEG-миниатюра. Повторное кодирование заодно «очищает» файл. */
-export async function makeThumb(cover) {
+export async function makeThumb(cover, maxW = MAX_W, quality = 0.86) {
   if (!cover) return null;
   try {
     const blob = cover.blob || new Blob([cover.bytes], { type: cover.type || 'image/jpeg' });
@@ -13,7 +13,8 @@ export async function makeThumb(cover) {
     const img = await decode(blob);
     const w = img.width, hgt = img.height;
     if (!w || !hgt || w < 40 || hgt < 40) return null;
-    const scale = Math.min(1, MAX_W / w);
+    // Высота тоже ограничена: очень длинная картинка уменьшается сильнее
+    const scale = Math.min(1, maxW / w, (maxW * 2) / hgt);
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(w * scale);
     canvas.height = Math.round(hgt * scale);
@@ -22,9 +23,21 @@ export async function makeThumb(cover) {
     c.fillRect(0, 0, canvas.width, canvas.height);
     c.drawImage(img, 0, 0, canvas.width, canvas.height);
     img.close?.();
-    return await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.86));
+    return await new Promise((r) => canvas.toBlob(r, 'image/jpeg', quality));
   } catch { return null; }
 }
+
+/** Две версии обложки для портала: маленькая для списков и большая для страницы книги */
+export async function coverPair(blob) {
+  if (!blob) return null;
+  const small = await makeThumb({ blob }, 180, 0.8);
+  let large = await makeThumb({ blob }, MAX_W, 0.85);
+  if (large && large.size > 240 * 1024) large = await makeThumb({ blob }, 360, 0.75);
+  return small && large && small.size <= 60 * 1024 && large.size <= 240 * 1024 ? { small, large } : null;
+}
+
+/** Ссылка на обложку книги из портала (у b.cover — номер версии) */
+export const coverSrc = (b, small = true) => (b?.cover > 0 ? `/api/books/${encodeURIComponent(b.id)}/cover?${small ? 's=1&' : ''}v=${b.cover}` : null);
 
 async function decode(blob) {
   if (blob.type !== 'image/svg+xml' && 'createImageBitmap' in window) {
@@ -69,6 +82,9 @@ function hash(s) {
   return x >>> 0;
 }
 
+/** Цвета сгенерированной обложки книги: [фон, акцент, текст] — те же и для карточки с цитатой */
+export const coverPalette = (title, author) => PALETTES[hash((title || '') + '|' + (author || '')) % PALETTES.length];
+
 /** Обложка книги: настоящая (если есть) или сгенерированная с названием и автором */
 export function coverEl(doc, cls = '') {
   const el = h('div', { class: 'cover ' + cls, 'aria-hidden': 'true', dataset: { doc: doc.id || '' } });
@@ -81,13 +97,15 @@ export function coverEl(doc, cls = '') {
     h('div', { class: 'ph-title' + (title.length > 38 ? ' long' : title.length > 18 ? ' mid' : ''), text: title }),
     h('div', { class: 'ph-orn' }));
   el.append(ph);
-  if (doc.cover) {
-    coverUrl(doc.id).then((url) => {
-      if (!url) return;
-      const img = h('img', { alt: '', src: url, decoding: 'async', draggable: 'false' });
-      img.onload = () => el.classList.add('has-img');
-      el.append(img);
-    });
-  }
+  const put = (url, lazy) => {
+    if (!url) return;
+    const img = h('img', { alt: '', src: url, decoding: 'async', draggable: 'false', loading: lazy ? 'lazy' : 'eager' });
+    img.onload = () => el.classList.add('has-img');
+    // Не загрузилась — остаётся сгенерированная обложка
+    img.onerror = () => img.remove();
+    el.append(img);
+  };
+  if (doc.src) put(doc.src, true);
+  else if (doc.cover) coverUrl(doc.id).then((url) => put(url, false));
   return el;
 }

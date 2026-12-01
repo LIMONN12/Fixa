@@ -40,40 +40,50 @@ export const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS visits (day INTEGER NOT NULL, ip TEXT NOT NULL, PRIMARY KEY (day, ip))',
   'CREATE INDEX IF NOT EXISTS likes_created ON likes(created)',
   'CREATE INDEX IF NOT EXISTS library_added ON library(added)',
+  // Обложки: маленькая (для списков) и большая (для страницы книги и скачивания)
+  'CREATE TABLE IF NOT EXISTS covers (book_id TEXT PRIMARY KEY, small BLOB NOT NULL, large BLOB NOT NULL, updated INTEGER NOT NULL)',
 ];
 
-// Новые столбцы старых таблиц. Версия хранится в meta.schema_v; команды выполняются по одной,
-// «столбец уже есть» — не ошибка (так обновление переживает обрыв посередине).
-const VERSION = 1;
+// Новые столбцы старых таблиц: [версия, команда]. Версия базы хранится в meta.schema_v; выполняются только
+// команды новее неё. «Столбец уже есть» — не ошибка (так обновление переживает обрыв посередине).
 const MIGRATIONS = [
-  "ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0",
-  "ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''",
-  "ALTER TABLE users ADD COLUMN muted INTEGER NOT NULL DEFAULT 0",
-  "ALTER TABLE users ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0",
-  "ALTER TABLE users ADD COLUMN note TEXT NOT NULL DEFAULT ''",
-  "ALTER TABLE users ADD COLUMN quota_mb INTEGER NOT NULL DEFAULT 0",
-  "ALTER TABLE users ADD COLUMN followers INTEGER NOT NULL DEFAULT 0",
-  "ALTER TABLE sessions ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0",
-  "ALTER TABLE sessions ADD COLUMN ua TEXT NOT NULL DEFAULT ''",
-  "ALTER TABLE sessions ADD COLUMN country TEXT NOT NULL DEFAULT ''",
-  "ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT ''",
-  "ALTER TABLE books ADD COLUMN genre TEXT NOT NULL DEFAULT ''",
-  "ALTER TABLE books ADD COLUMN featured INTEGER NOT NULL DEFAULT 0",
-  "ALTER TABLE books ADD COLUMN comments INTEGER NOT NULL DEFAULT 0",
-  "ALTER TABLE reports ADD COLUMN ip TEXT NOT NULL DEFAULT ''",
-  'CREATE INDEX IF NOT EXISTS books_featured ON books(featured)',
-  'CREATE INDEX IF NOT EXISTS sessions_seen ON sessions(last_seen)',
-  'CREATE INDEX IF NOT EXISTS sessions_ip ON sessions(ip)',
+  [1, "ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0"],
+  [1, "ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''"],
+  [1, "ALTER TABLE users ADD COLUMN muted INTEGER NOT NULL DEFAULT 0"],
+  [1, "ALTER TABLE users ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0"],
+  [1, "ALTER TABLE users ADD COLUMN note TEXT NOT NULL DEFAULT ''"],
+  [1, "ALTER TABLE users ADD COLUMN quota_mb INTEGER NOT NULL DEFAULT 0"],
+  [1, "ALTER TABLE users ADD COLUMN followers INTEGER NOT NULL DEFAULT 0"],
+  [1, "ALTER TABLE sessions ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0"],
+  [1, "ALTER TABLE sessions ADD COLUMN ua TEXT NOT NULL DEFAULT ''"],
+  [1, "ALTER TABLE sessions ADD COLUMN country TEXT NOT NULL DEFAULT ''"],
+  [1, "ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT ''"],
+  [1, "ALTER TABLE books ADD COLUMN genre TEXT NOT NULL DEFAULT ''"],
+  [1, "ALTER TABLE books ADD COLUMN featured INTEGER NOT NULL DEFAULT 0"],
+  [1, "ALTER TABLE books ADD COLUMN comments INTEGER NOT NULL DEFAULT 0"],
+  [1, "ALTER TABLE reports ADD COLUMN ip TEXT NOT NULL DEFAULT ''"],
+  [1, 'CREATE INDEX IF NOT EXISTS books_featured ON books(featured)'],
+  [1, 'CREATE INDEX IF NOT EXISTS sessions_seen ON sessions(last_seen)'],
+  [1, 'CREATE INDEX IF NOT EXISTS sessions_ip ON sessions(ip)'],
+  // 2: обложки (версия картинки для ссылок и её размер для учёта места)
+  [2, 'ALTER TABLE books ADD COLUMN cover INTEGER NOT NULL DEFAULT 0'],
+  [2, 'ALTER TABLE books ADD COLUMN cover_size INTEGER NOT NULL DEFAULT 0'],
+  // и индексы для «Похожих книг» на странице книги
+  [2, 'CREATE INDEX IF NOT EXISTS books_author ON books(author)'],
+  [2, 'CREATE INDEX IF NOT EXISTS books_genre ON books(genre, likes)'],
 ];
+const VERSION = Math.max(...MIGRATIONS.map(([v]) => v));
 
 async function migrate(db) {
   const row = await db.prepare("SELECT v FROM meta WHERE k = 'schema_v'").first();
-  if (Number(row?.v) >= VERSION) return;
+  const cur = Number(row?.v) || 0;
+  if (cur >= VERSION) return;
+  const todo = MIGRATIONS.filter(([v]) => v > cur).map(([, sql]) => sql);
   const done = db.prepare("INSERT INTO meta (k, v) VALUES ('schema_v', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1").bind(String(VERSION));
   // Обычный путь — всё одной пачкой (один запрос к базе). Если часть столбцов уже есть
   // (обновление оборвалось или идёт на соседнем сервере) — доделываем по одной команде.
-  try { await db.batch([...MIGRATIONS.map((sql) => db.prepare(sql)), done]); return; } catch {}
-  for (const sql of MIGRATIONS) {
+  try { await db.batch([...todo.map((sql) => db.prepare(sql)), done]); return; } catch {}
+  for (const sql of todo) {
     try { await db.prepare(sql).run(); }
     catch (e) { if (!/duplicate column|already exists/i.test(String(e?.message || e))) throw e; }
   }

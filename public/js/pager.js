@@ -55,17 +55,26 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
 
   const pageOfPara = (p) => (lefts.length ? Math.min(pageCount - 1, Math.floor(((lefts[Math.min(p, lefts.length - 1)] || 0) + 2) / stride)) : 0);
 
+  // Место чтения на странице — первый абзац, который на ней начинается (или длинный абзац, занимающий её целиком).
+  // Раньше бралось последнее начало на странице, и после смены шрифта или поворота экрана читатель
+  // оказывался на абзац-другой дальше, чем читал.
   function paraAtPage(pg) {
-    const limit = pg * stride + 2;
-    let lo = 0, hi = lefts.length - 1, ans = 0;
-    while (lo <= hi) { const mid = (lo + hi) >> 1; if (lefts[mid] <= limit) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
-    return ans;
+    if (!lefts.length) return 0;
+    const x0 = pg * stride - 2, x1 = (pg + 1) * stride - 2;
+    let lo = 0, hi = lefts.length - 1, first = lefts.length;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (lefts[mid] >= x0) { first = mid; hi = mid - 1; } else lo = mid + 1; }
+    if (first < lefts.length && lefts[first] < x1) return first;
+    return Math.max(0, first - 1);
   }
 
   const place = (dx = 0) => { pages.style.transform = `translate3d(${-page * stride + dx}px,0,0)`; };
 
-  function report() {
-    setPos(ch, paraAtPage(page), { page, pages: pageCount, atEnd: page === pageCount - 1 && ch === chapters.length - 1 });
+  // Абзац, на котором читатель, переживает перестройку страниц (шрифт, поворот экрана): иначе место
+  // заново вычислялось бы по новой странице и с каждой сменой шрифта понемногу уезжало
+  let anchor = -1;
+  function report(keep = -1) {
+    anchor = keep >= 0 ? Math.min(keep, Math.max(0, lefts.length - 1)) : paraAtPage(page);
+    setPos(ch, anchor, { page, pages: pageCount, atEnd: page === pageCount - 1 && ch === chapters.length - 1 });
   }
 
   function apply(st) {
@@ -459,13 +468,13 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
   });
 
   function relayout() {
-    const p = ch >= 0 ? paraAtPage(page) : start.p;
+    const p = ch >= 0 ? (anchor >= 0 ? anchor : paraAtPage(page)) : start.p;
     const c = ch >= 0 ? ch : start.ch;
     ch = -1;
     build(c);
     page = pageOfPara(p);
     place();
-    report();
+    report(p);
   }
 
   function jumpTo(ci, p = 0) {
@@ -477,7 +486,7 @@ export function createPager(body, { doc, chapters, renderPara, setPos, toggleChr
     build(Math.max(0, Math.min(ci, chapters.length - 1)));
     page = p > 0 ? pageOfPara(p) : 0;
     place();
-    report();
+    report(p > 0 ? p : -1);
   }
 
   /**

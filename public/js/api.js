@@ -75,7 +75,7 @@ export function errorText(e) {
     bad_input: 'errBadInput', rate_limited: 'errRateLimited', quota: 'errQuota', server_full: 'errServerFull', too_large: 'errTooLarge', bad_content: 'errBadContent', auth_required: 'errAuth',
     challenge_expired: 'errExpired', unknown_credential: 'errUnknownKey', auth_failed: 'errAuthFailed', not_found: 'errNotFound',
     banned: 'errBanned', muted: 'errMuted', blocked: 'errBlocked', readonly: 'errReadonly', comments_closed: 'errCommentsClosed',
-    signups_closed: 'errSignupsClosed', publishing_closed: 'errPublishingClosed',
+    signups_closed: 'errSignupsClosed', publishing_closed: 'errPublishingClosed', bad_image: 'errBadImage', cover_blocked: 'errCoverBlocked',
     NotAllowedError: 'errCancelled', InvalidStateError: 'errKeyExists', credential_exists: 'errKeyExists', forbidden: 'errForbidden',
   };
   return t(known[code] || 'errGeneric');

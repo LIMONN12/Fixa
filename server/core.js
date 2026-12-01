@@ -6,6 +6,8 @@ export const SESSION_DAYS = 400;
 export const MAX_BOOK = 15 * 1024 * 1024; // сжатый текст одной книги
 export const CHUNK = 1000 * 1000;         // строка D1 — не больше 2 МБ
 export const REPORTS_TO_HIDE = 3;         // столько разных жалоб — и книга скрывается до решения модератора
+export const MAX_COVER_S = 64 * 1024;   // обложка для списков
+export const MAX_COVER_L = 256 * 1024;  // обложка для страницы книги
 export const MAX_TRANSFER = 50 * 1024 * 1024; // резервная копия при переезде на новый адрес
 export const TRANSFER_HOURS = 24;
 export const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // без похожих 0/O и 1/I
@@ -111,7 +113,7 @@ export async function limit(c, key, max, windowSec, quiet = false, amount = 1) {
 
 /** Хватит ли места в базе: книги + переносы не должны упереться в лимит D1 */
 export async function checkCapacity(c, add) {
-  const row = await c.db.prepare('SELECT (SELECT COALESCE(SUM(size), 0) FROM books) + (SELECT COALESCE(SUM(size), 0) FROM transfers) AS used').first();
+  const row = await c.db.prepare('SELECT (SELECT COALESCE(SUM(size + cover_size), 0) FROM books) + (SELECT COALESCE(SUM(size), 0) FROM transfers) AS used').first();
   if ((row?.used || 0) + add > storageCap(c.env)) throw new HttpError(507, 'server_full');
 }
 
@@ -159,11 +161,11 @@ export const meUser = (u, c) => ({
   banned: u.banned > now() ? u.banned : 0, banReason: u.banned > now() ? u.ban_reason : '', muted: u.muted > now() ? u.muted : 0,
 });
 
-export const BOOK_COLS = 'b.id, b.title, b.author, b.description, b.lang, b.genre, b.words, b.size, b.visibility, b.status, b.downloads, b.likes, b.comments, b.featured, b.reports, b.created, b.updated, b.owner, u.handle AS o_handle, u.name AS o_name, u.avatar AS o_avatar, u.color AS o_color, u.banned AS o_banned, u.is_admin AS o_staff';
+export const BOOK_COLS = 'b.id, b.title, b.author, b.description, b.lang, b.genre, b.words, b.size, b.visibility, b.status, b.downloads, b.likes, b.comments, b.featured, b.reports, b.created, b.updated, b.owner, b.cover, b.cover_size, u.handle AS o_handle, u.name AS o_name, u.avatar AS o_avatar, u.color AS o_color, u.banned AS o_banned, u.is_admin AS o_staff';
 export const bookOut = (b) => ({
   id: b.id, title: b.title, author: b.author, description: b.description, lang: b.lang, words: b.words, size: b.size,
   genre: b.genre || '', visibility: b.visibility, status: b.status, downloads: b.downloads, likes: b.likes, comments: b.comments || 0,
-  featured: b.featured > 0 || undefined, created: b.created, updated: b.updated,
+  featured: b.featured > 0 || undefined, cover: b.cover > 0 ? b.cover : undefined, coverOff: b.cover < 0 || undefined, created: b.created, updated: b.updated,
   owner: { handle: b.o_handle, name: b.o_name, avatar: b.o_avatar, color: b.o_color, staff: b.o_staff > 0 || undefined },
 });
 export const bookRow = (c, id) => c.db.prepare(`SELECT ${BOOK_COLS} FROM books b JOIN users u ON u.id = b.owner WHERE b.id = ?1`).bind(id).first();
@@ -173,7 +175,9 @@ export function canRead(c, b) {
   // Книги заблокированного профиля не видны, пока блокировка не снята
   return b.visibility === 'public' && b.status === 'ok' && !(b.o_banned > now());
 }
-export const BOOK_TABLES = ['blobs', 'likes', 'reports', 'library', 'progress', 'comments', 'notes'];
+export const BOOK_TABLES = ['blobs', 'covers', 'likes', 'reports', 'library', 'progress', 'comments', 'notes'];
+/** Сколько места книга занимает у владельца: текст и обложка */
+export const bookBytes = (b) => (b.size || 0) + (b.cover_size || 0);
 export const deleteBookStmts = (db, id) => [db.prepare('DELETE FROM comment_reports WHERE comment_id IN (SELECT id FROM comments WHERE book_id = ?1)').bind(id)]
   .concat(BOOK_TABLES.map((tbl) => db.prepare(`DELETE FROM ${tbl} WHERE book_id = ?1`).bind(id)))
   .concat(db.prepare('DELETE FROM books WHERE id = ?1').bind(id));
@@ -309,3 +313,49 @@ export async function cleanup(db) {
     .concat(db.prepare('DELETE FROM daily WHERE day < ?1').bind(today - 400)));
   forgetBlocks(db);
 }
+
+// ---------------- Картинки ----------------
+const ascii = (d, i, n) => String.fromCharCode(...d.subarray(i, i + n));
+/** Тип и размеры картинки по заголовку файла: JPEG, PNG или WebP. Для всего остального — null */
+export function imageInfo(d) {
+  if (!(d instanceof Uint8Array) || d.length < 32) return null;
+  // PNG: подпись и первый блок IHDR с шириной и высотой
+  if (d[0] === 0x89 && ascii(d, 1, 3) === 'PNG' && d[4] === 0x0d && d[5] === 0x0a && d[6] === 0x1a && d[7] === 0x0a) {
+    if (ascii(d, 12, 4) !== 'IHDR') return null;
+    const u32 = (i) => ((d[i] << 24) | (d[i + 1] << 16) | (d[i + 2] << 8) | d[i + 3]) >>> 0;
+    return { type: 'image/png', w: u32(16), h: u32(20) };
+  }
+  // WebP: RIFF-контейнер и один из трёх видов первого блока
+  if (ascii(d, 0, 4) === 'RIFF' && ascii(d, 8, 4) === 'WEBP') {
+    const kind = ascii(d, 12, 4);
+    if (kind === 'VP8 ' && d[23] === 0x9d && d[24] === 0x01 && d[25] === 0x2a) {
+      return { type: 'image/webp', w: (d[26] | (d[27] << 8)) & 0x3fff, h: (d[28] | (d[29] << 8)) & 0x3fff };
+    }
+    if (kind === 'VP8L' && d[20] === 0x2f) {
+      const v = (d[21] | (d[22] << 8) | (d[23] << 16) | (d[24] << 24)) >>> 0;
+      return { type: 'image/webp', w: (v & 0x3fff) + 1, h: ((v >>> 14) & 0x3fff) + 1 };
+    }
+    if (kind === 'VP8X') return { type: 'image/webp', w: 1 + (d[24] | (d[25] << 8) | (d[26] << 16)), h: 1 + (d[27] | (d[28] << 8) | (d[29] << 16)) };
+    return null;
+  }
+  // JPEG: идём по маркерам до кадра SOFn, в нём высота и ширина
+  if (d[0] === 0xff && d[1] === 0xd8 && d[2] === 0xff) {
+    let i = 2;
+    while (i + 9 < d.length) {
+      if (d[i] !== 0xff) return null;
+      const m = d[i + 1];
+      if (m === 0xff) { i++; continue; }
+      if (m === 0x01 || (m >= 0xd0 && m <= 0xd8)) { i += 2; continue; }
+      if (m === 0xd9 || m === 0xda) return null;
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+        return { type: 'image/jpeg', h: (d[i + 5] << 8) | d[i + 6], w: (d[i + 7] << 8) | d[i + 8] };
+      }
+      const len = (d[i + 2] << 8) | d[i + 3];
+      if (len < 2) return null;
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+/** Картинка подходит для обложки: известный формат и разумные размеры (без «картинок-бомб» на гигапиксели) */
+export const coverOk = (info) => !!info && info.w >= 16 && info.h >= 16 && info.w <= 1600 && info.h <= 2400 && info.w * info.h <= 2.6e6;

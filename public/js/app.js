@@ -583,6 +583,9 @@ window.addEventListener('offline', () => toast(t('offline')));
 (async function start() {
   document.documentElement.lang = lang;
   applyLook();
+  // Ссылка на книгу вида /b/ID (у неё превью в соцсетях) — открываем страницу книги в портале
+  const bookLink = /^\/b\/([\w-]{6,32})\/?$/.exec(location.pathname);
+  if (bookLink) history.replaceState(null, '', '/#/portal/b/' + bookLink[1]);
   // Пришли по ссылке переезда со старого адреса: #/move/КОД
   const mv = /^#\/move\/([A-Za-z0-9]{5}-?[A-Za-z0-9]{5})$/.exec(location.hash);
   const moveCode = mv ? mv[1].replace('-', '').toUpperCase() : '';
@@ -625,7 +628,8 @@ window.addEventListener('offline', () => toast(t('offline')));
   });
   const opens = countOpen();
   if (moveCode) claimSheet(ctx, moveCode);
-  else if (!settings.onboarded) onboarding();
+  // Пришли по ссылке на книгу — сначала книга, знакомство с приложением покажем в следующий раз
+  else if (!settings.onboarded && !bookLink) onboarding();
   else if (opens > 1) maybeRemind('open');
   handleShare();
   // Открытие файлов из системы (установленное PWA на Android/ПК)

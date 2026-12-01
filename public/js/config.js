@@ -1,7 +1,7 @@
 // ⚙️ Публичные настройки приложения
 export const CONFIG = {
   appName: 'Fixa',
-  version: '1.7',
+  version: '1.8',
   // Основной адрес сайта. С других адресов (*.workers.dev) приложение предлагает перенести библиотеку сюда
   homeHost: 'fixareading.com',
   // Страница поддержки на Patreon

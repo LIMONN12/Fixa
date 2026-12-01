@@ -7,6 +7,7 @@ import { avatarEl } from './auth.js';
 import { bookSheet, ago } from './portal.js';
 import { AT } from './admin-i18n.js';
 import { setRefresh } from './bounce.js';
+import { coverEl, coverSrc } from './covers.js';
 
 const a = (key, vars = {}) => String((AT[lang] || AT.en)[key] ?? AT.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
 const FOREVER = 4102444800;
@@ -231,8 +232,8 @@ function queueView(env) {
         !d.books.length && !d.comments.length ? h('div', { class: 'pstate' }, h('div', { class: 'empty-ic' }, icon('check', 36)), h('h2', { text: a('queueEmpty') }), h('p', { class: 'muted', text: a('queueEmptyText') })) : null,
         d.books.length ? h('h4', { class: 'ap-title', text: `${a('qBooks')} · ${d.books.length}` }) : null,
         ...d.books.map((b) => h('div', { class: 'mod-item' },
-          h('button', { class: 'mod-open', onClick: () => bookSheet(b.id, env.ctx, { onChange: load }) },
-            h('strong', { text: b.title }), h('small', { class: 'muted', text: `@${b.owner.handle} · ${mb(b.size)} · ${ago(b.created * 1000)}` })),
+          h('button', { class: 'mod-open has-cover', onClick: () => bookSheet(b.id, env.ctx, { onChange: load }) }, admCover(b, 'cover-xs'),
+            h('span', {}, h('strong', { text: b.title }), h('small', { class: 'muted block', text: `@${b.owner.handle} · ${mb(b.size)} · ${ago(b.created * 1000)}` }))),
           h('div', { class: 'row wrap' },
             b.status === 'pending' ? chip(a('pending'), 'warn') : null, b.status === 'hidden' ? chip(a('hidden'), 'warn') : null,
             b.reports ? chip(a('reportsN', { n: b.reports }), 'warn') : null, b.visibility === 'private' ? chip(a('private')) : null),
@@ -243,6 +244,7 @@ function queueView(env) {
             h('button', { class: 'btn small', onClick: () => bookAct(b.id, 'restore', a('restored')) }, icon(b.status === 'pending' ? 'check' : 'undo', 16), a(b.status === 'pending' ? 'approve' : 'keep')),
             b.status === 'ok' ? h('button', { class: 'btn small', onClick: () => bookAct(b.id, 'hide') }, icon('eye', 16), a('hide')) : null,
             h('button', { class: 'btn small danger', onClick: async () => { if (await confirmSheet({ title: a('removeBook'), text: b.title, ok: a('remove'), cancel: a('cancel'), danger: true })) bookAct(b.id, 'remove', a('removed')); } }, icon('trash', 16), a('remove')),
+            b.cover ? h('button', { class: 'btn small', onClick: async () => { if (await confirmSheet({ title: a('uncover'), text: a('uncoverText'), ok: a('remove'), cancel: a('cancel'), danger: true })) bookAct(b.id, 'uncover', a('uncovered')); } }, icon('image', 16), a('uncover')) : null,
             h('button', { class: 'btn small', onClick: () => env.user(b.ownerId, load) }, icon('user', 16), a('author'))))),
         d.comments.length ? h('h4', { class: 'ap-title', text: `${a('qComments')} · ${d.comments.length}` }) : null,
         ...d.comments.map((m) => commentRow(m, env, load, { restore: true })));
@@ -340,8 +342,11 @@ export function userCard(id, ctx, onChange) {
 }
 
 // ---------------- Книги ----------------
+// Обложка в панели: маленькая настоящая (если загружена) или сгенерированная
+const admCover = (b, cls) => coverEl({ id: 'p:' + b.id, title: b.title, author: b.author, src: b.visibility === 'public' ? coverSrc(b) : null }, cls);
+
 function bookRow(b, ctx, reload) {
-  return h('button', { class: 'adm-row', onClick: () => bookSheet(b.id, ctx, { onChange: reload }) },
+  return h('button', { class: 'adm-row', onClick: () => bookSheet(b.id, ctx, { onChange: reload }) }, admCover(b, 'cover-mini'),
     h('span', { class: 'adm-row-main' },
       h('strong', {}, b.title, b.visibility === 'private' ? chip(a('private')) : null, b.status === 'hidden' ? chip(a('hidden'), 'warn') : null, b.status === 'pending' ? chip(a('pending'), 'warn') : null,
         b.reports ? chip(a('reportsN', { n: b.reports }), 'warn') : null, b.featured ? chip('★', 'accent') : null),

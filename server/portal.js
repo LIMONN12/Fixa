@@ -3,7 +3,7 @@
 import { ensureSchema } from './schema.js';
 import { b64u, sha256, verifyRegistration, verifyAssertion, AuthError } from './webauthn.js';
 import {
-  DAY, SESSION_DAYS, MAX_BOOK, CHUNK, REPORTS_TO_HIDE, MAX_TRANSFER, TRANSFER_HOURS, CODE_ABC, REASONS, RESERVED, AVATARS, HttpError, now, rid, hex, hashHex, quota, storageCap, MAX_IP_UPLOAD, MAX_LIST_OFFSET, clampInt, randomOf, bytesOf, concatBytes, out, CTRL, text, cleanHandle, getCookie, sessionCookie, readBody, limit, checkCapacity, gzipStart, isGzip, requireUser, requireAdmin, background, pubUser, meUser, BOOK_COLS, bookOut, bookRow, canRead, deleteBookStmts, isUnique, FOREVER, isStaff, requireMod, requireActive, deleteUserStmts, getSite, publicSite, isBlocked, logEvent, bump, visit, flushMeters, uaLabel, countryOf, dayOf, cleanup, GENRES, likePattern,
+  DAY, SESSION_DAYS, MAX_BOOK, CHUNK, REPORTS_TO_HIDE, MAX_TRANSFER, TRANSFER_HOURS, CODE_ABC, REASONS, RESERVED, AVATARS, HttpError, now, rid, hex, hashHex, quota, storageCap, MAX_IP_UPLOAD, MAX_LIST_OFFSET, clampInt, randomOf, bytesOf, concatBytes, out, CTRL, text, cleanHandle, getCookie, sessionCookie, readBody, limit, checkCapacity, gzipStart, isGzip, requireUser, requireAdmin, background, pubUser, meUser, BOOK_COLS, bookOut, bookRow, canRead, deleteBookStmts, isUnique, FOREVER, isStaff, requireMod, requireActive, deleteUserStmts, getSite, publicSite, isBlocked, logEvent, bump, visit, flushMeters, uaLabel, countryOf, dayOf, cleanup, GENRES, likePattern, bookBytes, imageInfo, coverOk, MAX_COVER_S, MAX_COVER_L,
 } from './core.js';
 export { HttpError, AVATARS };
 import { socialRoutes, unreadNotes } from './social.js';
@@ -306,7 +306,18 @@ async function getBook(c, id) {
   if (isStaff(c.user)) book.ownerId = b.owner;
   // Ещё книги того же автора публикации
   const more = b.visibility === 'public' ? (await c.db.prepare(`SELECT ${BOOK_COLS} ${LIST_FROM} WHERE b.owner = ?1 AND b.id != ?2 AND b.visibility = 'public' AND b.status = 'ok' ORDER BY b.likes DESC, b.created DESC LIMIT 6`).bind(b.owner, id).all()).results.map(bookOut) : [];
-  return out(c, { book, liked, saved, own, more, canModerate: isStaff(c.user), commentsOpen: publicSite(c.site).comments });
+  // Похожие: тот же автор у других людей, затем тот же жанр. Два коротких запроса по индексам, без перебора всего каталога
+  const similar = [];
+  if (b.visibility === 'public') {
+    const pick = (where, arg, order) => c.db.prepare(`SELECT ${BOOK_COLS} ${LIST_FROM} WHERE ${where} AND b.id != ?2 AND b.owner != ?3 AND b.visibility = 'public' AND b.status = 'ok' AND u.banned < ?4 ORDER BY ${order} LIMIT 8`).bind(arg, id, b.owner, now()).all();
+    const parts = await Promise.all([
+      b.author ? pick('b.author = ?1', b.author, 'b.likes DESC, b.created DESC') : null,
+      b.genre ? pick('b.genre = ?1', b.genre, 'b.likes DESC, b.downloads DESC') : null,
+    ]);
+    const seen = new Set();
+    for (const r of parts) for (const x of r?.results || []) if (!seen.has(x.id) && similar.length < 8) { seen.add(x.id); similar.push(bookOut(x)); }
+  }
+  return out(c, { book, liked, saved, own, more, similar, canModerate: isStaff(c.user), commentsOpen: publicSite(c.site).comments });
 }
 
 async function bookContent(c, id) {
@@ -325,6 +336,73 @@ async function bookContent(c, id) {
   const headers = { 'Content-Type': 'application/gzip', 'Content-Disposition': 'attachment; filename="book.json.gz"', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
   if (c.setCookie) headers['Set-Cookie'] = c.setCookie;
   return new Response(data, { headers });
+}
+
+// ---------------- Обложки ----------------
+// Приложение само уменьшает обложку из файла книги до двух JPEG: маленькой для списков и большой для страницы книги.
+// Сервер проверяет формат и размеры по заголовку файла. В ссылке есть версия, поэтому открытую обложку браузер
+// хранит в кэше и больше не спрашивает. books.cover: >0 — версия, 0 — нет, -1 — убрал владелец, -2 — убрал модератор.
+async function getCover(c, id) {
+  const b = await c.db.prepare('SELECT id, owner, visibility, status, cover, (SELECT banned FROM users WHERE id = books.owner) AS o_banned FROM books WHERE id = ?1').bind(id).first();
+  if (!(b?.cover > 0) || !canRead(c, b) || (b.visibility === 'private' && c.user?.id !== b.owner)) throw new HttpError(404, 'not_found');
+  const small = c.url.searchParams.get('s') === '1';
+  const row = await c.db.prepare(`SELECT ${small ? 'small' : 'large'} AS data FROM covers WHERE book_id = ?1`).bind(id).first();
+  const data = row ? bytesOf(row.data) : null;
+  const info = data && imageInfo(data);
+  if (!info) throw new HttpError(404, 'not_found');
+  const open = b.visibility === 'public' && b.status === 'ok' && c.url.searchParams.get('v') === String(b.cover);
+  return new Response(data, { headers: {
+    'Content-Type': info.type,
+    'Cache-Control': open ? 'public, max-age=31536000, immutable' : 'private, max-age=300',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    // Только для самого приложения: чужие сайты не могут вставлять обложки к себе и тратить наши запросы
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  } });
+}
+
+async function putCover(c, id) {
+  requireActive(c);
+  await limit(c, 'cov:' + c.user.id, 200, DAY);
+  const b = await c.db.prepare('SELECT id, owner, status, cover, cover_size FROM books WHERE id = ?1').bind(id).first();
+  if (!b || b.status === 'removed' || b.owner !== c.user.id) throw new HttpError(404, 'not_found');
+  if (b.cover === -2 && !isStaff(c.user)) throw new HttpError(403, 'cover_blocked');
+  const max = MAX_COVER_S + MAX_COVER_L;
+  if (Number(c.request.headers.get('Content-Length') || 0) > max) throw new HttpError(413, 'too_large');
+  const data = new Uint8Array(await c.request.arrayBuffer());
+  // Тело — две картинки подряд; X-Fixa-Split — длина первой (маленькой)
+  const split = Number(c.request.headers.get('X-Fixa-Split'));
+  if (data.length > max) throw new HttpError(413, 'too_large');
+  if (!Number.isInteger(split) || split < 32 || data.length - split < 32) throw new HttpError(400, 'bad_image');
+  if (split > MAX_COVER_S || data.length - split > MAX_COVER_L) throw new HttpError(413, 'too_large');
+  const small = data.slice(0, split), large = data.slice(split);
+  if (!coverOk(imageInfo(small)) || !coverOk(imageInfo(large))) throw new HttpError(400, 'bad_image');
+  const delta = data.length - (b.cover_size || 0);
+  if (delta > 0 && c.user.storage + delta > quota(c.env, c.site, c.user)) throw new HttpError(413, 'quota');
+  await limit(c, 'upb:' + c.ip, MAX_IP_UPLOAD, DAY, false, data.length);
+  if (delta > 0) await checkCapacity(c, delta);
+  const t = now();
+  await c.db.batch([
+    c.db.prepare('INSERT INTO covers (book_id, small, large, updated) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(book_id) DO UPDATE SET small = ?2, large = ?3, updated = ?4').bind(id, small.buffer, large.buffer, t),
+    c.db.prepare('UPDATE books SET cover = MAX(cover + 1, ?2), cover_size = ?3 WHERE id = ?1').bind(id, t, data.length),
+    c.db.prepare('UPDATE users SET storage = MAX(0, storage + ?1) WHERE id = ?2').bind(delta, c.user.id),
+  ]);
+  const row = await c.db.prepare('SELECT cover FROM books WHERE id = ?1').bind(id).first();
+  return out(c, { cover: row.cover });
+}
+
+async function deleteCover(c, id) {
+  requireActive(c);
+  const b = await c.db.prepare('SELECT id, owner, title, cover, cover_size FROM books WHERE id = ?1').bind(id).first();
+  const mod = !!b && b.owner !== c.user.id && isStaff(c.user);
+  if (!b || (b.owner !== c.user.id && !mod)) throw new HttpError(404, 'not_found');
+  await c.db.batch([
+    c.db.prepare('DELETE FROM covers WHERE book_id = ?1').bind(id),
+    c.db.prepare('UPDATE books SET cover = ?2, cover_size = 0 WHERE id = ?1').bind(id, mod ? -2 : -1),
+    c.db.prepare('UPDATE users SET storage = MAX(0, storage - ?1) WHERE id = ?2').bind(b.cover_size || 0, b.owner),
+  ]);
+  if (mod) await logEvent(c, 'mod.cover_remove', { target: b.owner, info: b.title.slice(0, 80) });
+  return out(c, { ok: true });
 }
 
 async function patchBook(c, id) {
@@ -347,9 +425,9 @@ async function patchBook(c, id) {
 
 async function deleteBook(c, id) {
   requireUser(c);
-  const b = await c.db.prepare('SELECT id, owner, size, title FROM books WHERE id = ?1').bind(id).first();
+  const b = await c.db.prepare('SELECT id, owner, size, cover_size, title FROM books WHERE id = ?1').bind(id).first();
   if (!b || (b.owner !== c.user.id && !c.user.is_admin)) throw new HttpError(404, 'not_found');
-  const stmts = [...deleteBookStmts(c.db, id), c.db.prepare('UPDATE users SET storage = MAX(0, storage - ?1) WHERE id = ?2').bind(b.size, b.owner)];
+  const stmts = [...deleteBookStmts(c.db, id), c.db.prepare('UPDATE users SET storage = MAX(0, storage - ?1) WHERE id = ?2').bind(bookBytes(b), b.owner)];
   if (b.owner !== c.user.id) stmts.push(c.db.prepare("INSERT INTO notes (user_id, kind, actor, info, created) VALUES (?1, 'removed', '', ?2, ?3)").bind(b.owner, b.title.slice(0, 120), now()));
   await c.db.batch(stmts);
   if (b.owner !== c.user.id) await logEvent(c, 'mod.book_remove', { target: b.owner, info: b.title.slice(0, 80) });
@@ -434,9 +512,9 @@ async function removeFromLibrary(c, id) {
     c.db.prepare('DELETE FROM progress WHERE user_id = ?1 AND book_id = ?2').bind(c.user.id, id),
   ]);
   // Своя личная копия больше нигде не нужна — освобождаем место
-  const b = await c.db.prepare('SELECT owner, visibility, size FROM books WHERE id = ?1').bind(id).first();
+  const b = await c.db.prepare('SELECT owner, visibility, size, cover_size FROM books WHERE id = ?1').bind(id).first();
   if (b && b.owner === c.user.id && b.visibility === 'private') {
-    await c.db.batch([...deleteBookStmts(c.db, id), c.db.prepare('UPDATE users SET storage = MAX(0, storage - ?1) WHERE id = ?2').bind(b.size, c.user.id)]);
+    await c.db.batch([...deleteBookStmts(c.db, id), c.db.prepare('UPDATE users SET storage = MAX(0, storage - ?1) WHERE id = ?2').bind(bookBytes(b), c.user.id)]);
   }
   return out(c, { ok: true });
 }
@@ -572,6 +650,9 @@ const ROUTES = [
   ['PATCH', new RegExp(`^/api/books/${ID}$`), patchBook],
   ['DELETE', new RegExp(`^/api/books/${ID}$`), deleteBook],
   ['GET', new RegExp(`^/api/books/${ID}/content$`), bookContent],
+  ['GET', new RegExp(`^/api/books/${ID}/cover$`), getCover],
+  ['PUT', new RegExp(`^/api/books/${ID}/cover$`), putCover],
+  ['DELETE', new RegExp(`^/api/books/${ID}/cover$`), deleteCover],
   ['POST', new RegExp(`^/api/books/${ID}/like$`), likeBook],
   ['POST', new RegExp(`^/api/books/${ID}/report$`), reportBook],
   ['POST', new RegExp(`^/api/books/${ID}/save$`), saveToLibrary],

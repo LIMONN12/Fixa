@@ -15,7 +15,7 @@ export const passkeysSupported = () => typeof window.PublicKeyCredential === 'fu
 /** Круглая аватарка: эмодзи на градиенте */
 export function avatarEl(user, size = 40) {
   const [a, b] = AV_COLORS[(user?.color | 0) % AV_COLORS.length];
-  return h('span', { class: 'avatar', 'aria-hidden': 'true', style: { '--av1': a, '--av2': b, width: size + 'px', height: size + 'px', fontSize: Math.round(size * 0.52) + 'px' } }, user?.avatar || '📚');
+  return h('span', { class: 'avatar', 'aria-hidden': 'true', style: { '--av1': a, '--av2': b, width: size + 'px', height: size + 'px', flex: '0 0 ' + size + 'px', fontSize: Math.round(size * 0.52) + 'px' } }, user?.avatar || '📚');
 }
 
 const creationOptions = (pk) => ({
