@@ -7,6 +7,7 @@ import { settings, setSetting, onSettings, UI_THEMES, LIB_BGS } from './settings
 import { byId, isUnlocked, condText, look, setLook, itemsOf, seasonDays, PLACES, takeNew } from './cosmetics.js';
 import { themePreview, itemIcon } from './decor.js';
 import { condVars } from './world.js';
+import { uiDark } from './look.js';
 
 const SUB = { fairy: 'lkLight', night: 'lkDark', spring: 'lkLight', winter: 'lkLight', sea: 'lkLight', autumn: 'lkLight' };
 
@@ -27,7 +28,12 @@ export function lookSheet() {
       return h('button', { class: 'lk-theme' + (on ? ' on' : '') + (open ? '' : ' locked'), 'aria-pressed': String(on), 'aria-disabled': open ? null : 'true',
         onClick: () => {
           if (!open) { haptic(4); toast(c ? t(c.key, condVars(c)) : t('itemLocked')); return; }
-          setSetting('uiTheme', id); haptic(10); paint();
+          // Выбрал светлую тему, а вечер или тёмный режим телефона держит ночную — выбор важнее:
+          // ночную тему по вечерам выключаем и говорим, где её вернуть
+          const override = id !== 'night' && settings.nightAuto && uiDark();
+          setSetting('uiTheme', id);
+          if (override) { setSetting('nightAuto', false); toast(t('lkNightOff'), 3500); }
+          haptic(10); paint();
         } },
       h('span', { class: 'lk-prev' }, themePreview(id, 74), on ? h('span', { class: 'lk-check', 'aria-hidden': 'true' }, icon('check', 14)) : null, open ? null : h('span', { class: 'lk-lock', 'aria-hidden': 'true' }, icon('lock', 13)),
         open && fresh.has(id) && !on ? h('span', { class: 'pick-new lk-new', text: t('newItem') }) : null),
@@ -51,7 +57,9 @@ export function lookSheet() {
       h('input', { type: 'checkbox', role: 'switch', checked: !!settings[key], onChange: (e) => { setSetting(key, e.target.checked); haptic(8); } }));
     fill(body,
       h('h3', { class: 'sheet-title', text: t('lookApp') }),
-      h('h4', { class: 'lk-h', text: t('lkTheme') }), themes,
+      h('h4', { class: 'lk-h', text: t('lkTheme') }),
+      settings.uiTheme !== 'night' && uiDark() ? h('p', { class: 'lk-nightnote small' }, icon('moon', 15), t('lkNightNow')) : null,
+      themes,
       h('h4', { class: 'lk-h', text: t('lkBg') }), bgs,
       h('h4', { class: 'lk-h', text: t('lkLights') }), lights,
       h('section', { class: 'group lk-group' },

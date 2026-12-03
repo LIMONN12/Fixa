@@ -207,6 +207,35 @@ await step('Оформление: тема, анимации, ночная те�
   await closeSheets();
 });
 
+await step('Оформление ночью: выбранная тема включается сразу (ночная по вечерам выключается с подсказкой)', async () => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(url + '/#/');
+  // Ночная тема по вечерам включена (прошлый шаг мог её выключить, если тесты идут вечером)
+  await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('fixa.settings') || '{}'); s.nightAuto = true; localStorage.setItem('fixa.settings', JSON.stringify(s)); });
+  await page.reload();
+  await page.waitForSelector('.tabbar');
+  assert(await page.evaluate(() => document.documentElement.dataset.skin) === 'night', 'тёмный режим телефона не включил ночную тему');
+  await page.goto(url + '/#/me/look');
+  await page.waitForSelector('dialog .lk-nightnote');
+  await page.locator('dialog .lk-theme', { hasText: 'Весенний сад' }).click();
+  assert(await page.evaluate(() => document.documentElement.dataset.skin) === 'spring', 'тема не включилась ночью');
+  await page.locator('.toast', { hasText: 'Ночная тема по вечерам выключена' }).first().waitFor();
+  assert(!(await page.locator('dialog .lk-switch', { hasText: 'Вечером' }).locator('input').isChecked()), 'переключатель не выключился');
+  assert(await page.locator('dialog .lk-nightnote').count() === 0, 'подсказка осталась');
+  await shot('look-night');
+  // Вернули: ночная тема по вечерам снова работает
+  await page.locator('dialog .lk-switch', { hasText: 'Вечером' }).locator('input').click();
+  assert(await page.evaluate(() => document.documentElement.dataset.skin) === 'night', 'ночная тема не вернулась');
+  await closeSheets();
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(url + '/#/');
+  await page.reload();
+  await page.waitForSelector('.tabbar');
+  await page.goto(url + '/#/me/look');
+  await page.locator('dialog .lk-theme', { hasText: 'Сказочная книжка' }).click();
+  await closeSheets();
+});
+
 await step('С профилем: книги без файла, полки и облик Огонька уходят на сервер', async () => {
   await page.goto(url + '/#/me');
   await page.click('.me-hero .btn.primary');
