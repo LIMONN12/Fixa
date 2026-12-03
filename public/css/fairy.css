@@ -44,6 +44,9 @@
 }
 
 /* ---------------- Фон: акварельные пятна (форма — маска, цвет — из темы) ---------------- */
+/* body — свой слой: узор (z-index: -1) рисуется поверх заливки body, а не под ней. Заливку body ставит
+   syncThemeColor (для цвета статус-бара на iOS), и без этого узор «Фона» был не виден. */
+body { isolation: isolate; }
 body::before, body::after {
   content: ''; position: fixed; z-index: -1; pointer-events: none; opacity: .75;
   -webkit-mask: var(--blob-shape) no-repeat center / contain; mask: var(--blob-shape) no-repeat center / contain;
