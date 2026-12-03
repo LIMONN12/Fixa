@@ -118,14 +118,23 @@ await step('Клуб на 360 px: три вкладки помещаются, «
   await closeSheets(page);
 });
 
-await step('Заявка в друзья из «Люди»: поиск по имени, кнопка меняется', async () => {
+await step('Заявка в друзья из «Люди»: только по нику целиком, кнопка меняется', async () => {
   curPage = A.page;
   aHandle = await signUp(A, 'Алиса Тестова');
   const { page } = B;
   curPage = page;
   bHandle = await signUp(B, 'Борис Тестов');
   await openPeople(page);
+  // Списка чужих людей нет: пока не введён ник — как найти друга и свой ник
+  await page.waitForSelector('.pp-intro:not([hidden])');
+  assert(await page.locator('.pp-row').count() === 0, 'видны чужие люди');
+  assert((await page.textContent('.pp-me-card')).includes('@' + bHandle), 'свой ник');
+  // По имени и по части ника не находит
   await page.fill('.pp-pane input[type=search]', 'алиса');
+  await page.locator('.pp-result', { hasText: 'латинских' }).waitFor();
+  await page.fill('.pp-pane input[type=search]', aHandle.slice(0, 5));
+  await page.locator('.pp-result', { hasText: 'Нет никого с ником' }).waitFor();
+  await page.fill('.pp-pane input[type=search]', '@' + aHandle.toUpperCase());
   await page.waitForSelector(`.pp-row[data-handle="${aHandle}"]`);
   await page.locator(`.pp-row[data-handle="${aHandle}"] .fr-add`).click();
   await toastText(page, 'Заявка отправлена');
@@ -223,7 +232,7 @@ await step('Свой профиль: виджеты, «кто видит», пр
   assert(await G.page.locator('.pw-locked', { hasText: 'читается' }).count() === 1, '«Сейчас читает» закрыт');
 });
 
-await step('Скрыть себя из поиска: не находят по имени, но профиль по ссылке открывается', async () => {
+await step('Скрыть себя из поиска: не находят по нику, но профиль по ссылке открывается', async () => {
   const { page } = A;
   curPage = page;
   await page.click('.me-privacy');
@@ -231,7 +240,7 @@ await step('Скрыть себя из поиска: не находят по и
   await page.locator('dialog .pv-find input').click();
   await toastText(page, 'Сохранено');
   await closeSheets(page);
-  const found = await api(G.page, '/api/people?q=' + encodeURIComponent('алиса'));
+  const found = await api(G.page, '/api/people?q=' + encodeURIComponent(aHandle));
   assert(found.data.users.length === 0, JSON.stringify(found.data.users));
   const prof = await api(G.page, '/api/users/' + aHandle);
   assert(prof.status === 200, 'профиль по ссылке');
@@ -252,6 +261,44 @@ await step('Убрать из друзей: подтверждение, кноп
   assert(fr.data.friends.length === 0 && fr.data.incoming.length === 0, JSON.stringify(fr.data));
   const rel = await api(A.page, '/api/users/' + bHandle);
   assert(rel.data.relation === 'following', rel.data.relation);
+});
+
+await step('Точки «новое»: Витрина объясняет, что нового, и точка гаснет; темы не держат точку на «Мире»', async () => {
+  const E = await device('dots');
+  curPage = E.page;
+  await E.page.addInitScript(() => {
+    if (localStorage.getItem('fixa.dots.seeded')) return;
+    localStorage.setItem('fixa.journey', JSON.stringify({ v: 1, visited: 1, lookNew: ['w-stripes', 'night'] }));
+    localStorage.setItem('fixa.dots.seeded', '1');
+  });
+  await E.page.goto(url + '/#/');
+  await E.page.waitForSelector('.tabbar');
+  assert(await E.page.locator('.world-tab .tab-dot').count() === 1, 'нет точки на «Мире»');
+  await E.page.goto(url + '/#/world');
+  await E.page.waitForSelector('.world-quick');
+  assert(await E.page.locator('.world-quick', { hasText: 'Витрина' }).locator('.tab-dot').count() === 1, 'нет точки на Витрине');
+  await E.page.locator('.world-quick', { hasText: 'Витрина' }).click();
+  await E.page.waitForSelector('.vit-new');
+  assert((await E.page.textContent('.vit-new')).includes('Полоски'), 'не сказано, что нового');
+  assert(await E.page.locator('.world-tab .tab-dot').count() === 0, 'точка на «Мире» не погасла');
+  await E.shot('f08-vit-new');
+  await E.page.locator('.vit-new .btn', { hasText: 'Украсить' }).click();
+  await E.page.waitForSelector('.vit-opt .opt-dot');
+  await E.page.locator('.vit-opt', { hasText: 'Стена' }).click();
+  await E.page.locator('dialog .pick', { hasText: 'Полоски' }).locator('.pick-new').waitFor();
+  await closeSheets(E.page);
+  await E.page.goto(url + '/#/world');
+  await E.page.waitForSelector('.world-quick');
+  assert(await E.page.locator('.world-quick .tab-dot').count() === 0, 'точка на кнопке осталась');
+  // Новая тема: метка в «Оформлении» один раз, точку на «Мире» она не держит
+  await E.page.goto(url + '/#/me/look');
+  await E.page.locator('dialog .lk-theme', { hasText: 'Звёздная ночь' }).locator('.lk-new').waitFor();
+  await closeSheets(E.page);
+  await E.page.goto(url + '/#/me');
+  await E.page.goto(url + '/#/me/look');
+  await E.page.waitForSelector('dialog .lk-theme');
+  assert(await E.page.locator('dialog .lk-new').count() === 0, 'тема «новая» второй раз');
+  await E.ctx.close();
 });
 
 await step('«Что нового в 2.1» — один раз тем, кто видел 2.0', async () => {

@@ -4,7 +4,7 @@
 import { h, icon, sheet, toast, haptic, fill, leaveSheetRoute } from './ui.js';
 import { t } from './i18n.js';
 import { settings, setSetting, onSettings, UI_THEMES, LIB_BGS } from './settings.js';
-import { byId, isUnlocked, condText, look, setLook, itemsOf, seasonDays } from './cosmetics.js';
+import { byId, isUnlocked, condText, look, setLook, itemsOf, seasonDays, PLACES, takeNew } from './cosmetics.js';
 import { themePreview, itemIcon } from './decor.js';
 import { condVars } from './world.js';
 
@@ -12,6 +12,8 @@ const SUB = { fairy: 'lkLight', night: 'lkDark', spring: 'lkLight', winter: 'lkL
 
 export function lookSheet() {
   const body = h('div', { class: 'lk' });
+  // Новые темы: показали — больше не новые (метка держится, пока лист открыт)
+  const fresh = takeNew(PLACES.themes);
   const paint = () => {
     const now = new Date();
     const december = now.getMonth() === 11;
@@ -27,7 +29,8 @@ export function lookSheet() {
           if (!open) { haptic(4); toast(c ? t(c.key, condVars(c)) : t('itemLocked')); return; }
           setSetting('uiTheme', id); haptic(10); paint();
         } },
-      h('span', { class: 'lk-prev' }, themePreview(id, 74), on ? h('span', { class: 'lk-check', 'aria-hidden': 'true' }, icon('check', 14)) : null, open ? null : h('span', { class: 'lk-lock', 'aria-hidden': 'true' }, icon('lock', 13))),
+      h('span', { class: 'lk-prev' }, themePreview(id, 74), on ? h('span', { class: 'lk-check', 'aria-hidden': 'true' }, icon('check', 14)) : null, open ? null : h('span', { class: 'lk-lock', 'aria-hidden': 'true' }, icon('lock', 13)),
+        open && fresh.has(id) && !on ? h('span', { class: 'pick-new lk-new', text: t('newItem') }) : null),
       h('strong', { text: t('it_' + id) }),
       seasonal ? h('small', { class: 'lk-season', text: t('lkUntilDec31') }) : h('small', { class: 'muted', text: note }));
     }));

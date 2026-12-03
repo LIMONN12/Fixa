@@ -3,7 +3,7 @@
 import { ensureSchema } from './schema.js';
 import { b64u, sha256, verifyRegistration, verifyAssertion, AuthError } from './webauthn.js';
 import {
-  DAY, SESSION_DAYS, MAX_BOOK, CHUNK, REPORTS_TO_HIDE, REASONS, RESERVED, AVATARS, HttpError, now, rid, hex, hashHex, quota, storageCap, MAX_IP_UPLOAD, MAX_LIST_OFFSET, clampInt, randomOf, bytesOf, concatBytes, out, CTRL, text, cleanHandle, getCookie, sessionCookie, readBody, limit, checkCapacity, gzipStart, isGzip, requireUser, requireAdmin, background, pubUser, meUser, BOOK_COLS, bookOut, bookRow, canRead, deleteBookStmts, isUnique, FOREVER, isStaff, requireMod, requireActive, deleteUserStmts, getSite, publicSite, isBlocked, logEvent, bump, visit, flushMeters, uaLabel, countryOf, dayOf, cleanup, GENRES, likePattern, bookBytes, imageInfo, coverOk, MAX_COVER_S, MAX_COVER_L, userSearch,
+  DAY, SESSION_DAYS, MAX_BOOK, CHUNK, REPORTS_TO_HIDE, REASONS, RESERVED, AVATARS, HttpError, now, rid, hex, hashHex, quota, storageCap, MAX_IP_UPLOAD, MAX_LIST_OFFSET, clampInt, randomOf, bytesOf, concatBytes, out, CTRL, text, cleanHandle, getCookie, sessionCookie, readBody, limit, checkCapacity, gzipStart, isGzip, requireUser, requireAdmin, background, pubUser, meUser, BOOK_COLS, bookOut, bookRow, canRead, deleteBookStmts, isUnique, FOREVER, isStaff, requireMod, requireActive, deleteUserStmts, getSite, publicSite, isBlocked, logEvent, bump, visit, flushMeters, uaLabel, countryOf, dayOf, cleanup, GENRES, likePattern, bookBytes, imageInfo, coverOk, MAX_COVER_S, MAX_COVER_L,
 } from './core.js';
 export { HttpError, AVATARS };
 import { socialRoutes, unreadNotes } from './social.js';
@@ -86,8 +86,8 @@ async function authVerify(c) {
     }
     try {
       await c.db.batch([
-        c.db.prepare('INSERT INTO users (id, handle, name, avatar, color, created, search) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
-          .bind(data.userId, data.handle, data.name, randomOf(AVATARS), crypto.getRandomValues(new Uint8Array(1))[0] % 12, t, userSearch(data.handle, data.name)),
+        c.db.prepare('INSERT INTO users (id, handle, name, avatar, color, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
+          .bind(data.userId, data.handle, data.name, randomOf(AVATARS), crypto.getRandomValues(new Uint8Array(1))[0] % 12, t),
         credStmt,
       ]);
     } catch (e) {
@@ -139,8 +139,8 @@ async function updateMe(c) {
   }
   if ('privacy' in b) Object.assign(u, mergePrivacy(u, b.privacy));
   try {
-    await c.db.prepare('UPDATE users SET name = ?1, bio = ?2, avatar = ?3, color = ?4, handle = ?5, privacy = ?7, findable = ?8, search = ?9 WHERE id = ?6')
-      .bind(u.name, u.bio, u.avatar, u.color, u.handle, u.id, u.privacy || '', u.findable === 0 ? 0 : 1, userSearch(u.handle, u.name)).run();
+    await c.db.prepare('UPDATE users SET name = ?1, bio = ?2, avatar = ?3, color = ?4, handle = ?5, privacy = ?7, findable = ?8 WHERE id = ?6')
+      .bind(u.name, u.bio, u.avatar, u.color, u.handle, u.id, u.privacy || '', u.findable === 0 ? 0 : 1).run();
   } catch (e) { if (isUnique(e)) throw new HttpError(409, 'handle_taken'); throw e; }
   return out(c, { user: meUser(u, c) });
 }

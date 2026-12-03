@@ -153,11 +153,31 @@ export function freshUnlocks() {
   return fresh;
 }
 export const isNew = (id) => (state.lookNew || []).includes(id);
+const seenFns = new Set();
+/** Новое стало просмотренным (например, чтобы убрать точку на вкладке «Мир») */
+export const onSeen = (fn) => (seenFns.add(fn), () => seenFns.delete(fn));
 export function markSeen(ids) {
   const set = new Set(Array.isArray(ids) ? ids : [ids]);
   const before = (state.lookNew || []).length;
   state.lookNew = (state.lookNew || []).filter((x) => !set.has(x));
-  if (state.lookNew.length !== before) saveLocal();
+  if (state.lookNew.length !== before) { saveLocal(); seenFns.forEach((fn) => { try { fn(); } catch (e) { console.warn(e); } }); }
+}
+
+// Где что показывается: «Мир» → Наряды, Домик, Витрина; «Оформление» → темы
+export const PLACES = { wardrobe: ['hat', 'neck', 'glasses', 'skin'], home: ['rwall', 'floor', 'window', 'room'], showcase: ['deco', 'wall', 'wood', 'lights'], themes: ['theme'] };
+const WORLD = [...PLACES.wardrobe, ...PLACES.home, ...PLACES.showcase];
+/** Новые (ещё не показанные) открытые вещи этих категорий */
+export const newIn = (cats) => (state.lookNew || []).filter((id) => { const it = byId(id); return !!it && cats.includes(it.cat) && isUnlocked(id); });
+/** Есть ли новое в «Мире» — точка на вкладке и на кнопках «Мира» (темы сюда не входят) */
+export const worldHasNew = () => newIn(WORLD).length > 0;
+/**
+ * Открыли экран, где эти вещи видны: они перестают быть «новыми» (точки гаснут), а метка «Новое»
+ * остаётся на них, пока человек на этом экране, — возвращает их.
+ */
+export function takeNew(cats) {
+  const ids = newIn(cats);
+  if (ids.length) markSeen(ids);
+  return new Set(ids);
 }
 
 /** Тема приложения доступна? (закрытые темы нельзя выбрать, но выбранная остаётся, пока условие выполнено) */

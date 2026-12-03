@@ -1,15 +1,13 @@
 // Люди и друзья (Fixa 2.1): вкладка «Люди» в Клубе, кнопка дружбы в профиле, друзья и заявки, приватность.
 // Друзья — как во ВКонтакте: заявка — это ещё и подписка на новые книги человека; отклонённая заявка
 // оставляет в подписчиках. Что видно другим (Витрина, «Сейчас читаю», друзья), человек выбирает сам.
-import { h, icon, sheet, toast, haptic, fill, debounce, confirmSheet, stagger } from './ui.js';
+import { h, icon, sheet, toast, haptic, fill, debounce, confirmSheet } from './ui.js';
 import { t, nf } from './i18n.js';
 import { api, cachedMe, setMe, refreshMe, onAuth, errorText } from './api.js';
 import { avatarEl } from './auth.js';
 import { TITLES } from './journey-rules.js';
 import { nameEl, requireSignIn } from './portal.js';
 import './social-i18n.js';
-
-const HINT = 'fixa.peopleHint';
 
 /** Действие с дружбой: add (позвать или принять), decline, remove (отменить, убрать, отписаться) */
 export function friendAct(handle, action) {
@@ -98,24 +96,32 @@ export function personRow(u, ctx, { onChange, onOpen } = {}) {
 const empty = (ic, title, text, action) => h('div', { class: 'pstate pp-empty' }, h('div', { class: 'empty-ic' }, icon(ic, 34)), h('h2', { text: title }), text ? h('p', { class: 'muted', text }) : null, action || null);
 
 // ---------------- Вкладка «Люди» в Клубе ----------------
+// Списка «всех людей» нет: человека находят только по нику целиком. Здесь — заявки, мои друзья
+// и свой ник, чтобы отправить его друзьям.
+const NICK = /^[a-z0-9_]{3,20}$/;
+
+/** Поделиться ссылкой на свой профиль (или скопировать её) */
+async function shareMe(me) {
+  const url = `${location.origin}/#/u/${me.handle}`;
+  const text = t('ppShareText', { nick: '@' + me.handle });
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Fixa', text, url }); return; } catch (e) { if (e?.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(`${text} ${url}`); toast(t('ppCopied')); } catch { toast(url, 4000); }
+}
+
 export function peoplePane(ctx) {
-  const input = h('input', { type: 'search', placeholder: t('ppSearchPh'), 'aria-label': t('ppSearch'), enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-  let hintOff = false;
-  try { hintOff = !!localStorage.getItem(HINT); } catch {}
-  const hint = hintOff ? null : h('div', { class: 'cb-hint' },
-    h('span', { class: 'cb-hint-ic', 'aria-hidden': 'true' }, icon('users', 20)),
-    h('p', { text: t('ppHint') }),
-    h('button', { class: 'btn small', onClick: () => { try { localStorage.setItem(HINT, '1'); } catch {} hint.remove(); } }, t('cbGotIt')));
+  const input = h('input', { type: 'search', placeholder: t('ppSearchPh'), 'aria-label': t('ppSearch'), enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
+  const result = h('section', { class: 'pp-sec pp-result', hidden: true, 'aria-live': 'polite' });
   const requests = h('section', { class: 'pp-sec pp-requests', hidden: true });
   const friends = h('section', { class: 'pp-sec pp-friends', hidden: true });
-  const list = h('section', { class: 'pp-sec pp-list' });
-  const more = h('button', { class: 'btn more', hidden: true, onClick: () => loadList(false) }, t('showMore'));
-  const pane = h('div', { class: 'pp-pane' }, h('label', { class: 'search' }, icon('search', 18), input), hint, requests, friends, list, more);
-  let q = '', offset = 0, seq = 0, mine = null;
+  const intro = h('section', { class: 'pp-sec pp-intro', hidden: true });
+  const meBox = h('section', { class: 'pp-sec pp-me', hidden: true });
+  const pane = h('div', { class: 'pp-pane' }, h('label', { class: 'search' }, icon('search', 18), input), result, requests, friends, intro, meBox);
+  let q = '', seq = 0, mine = null;
 
-  const refreshAll = () => Promise.all([loadMine(), loadList(true)]);
   // Изменилась дружба в одной строке — тот же человек в других разделах получает новую кнопку,
-  // «мои» (заявки, друзья) перечитываются; список читателей остаётся на месте
+  // «мои» (заявки, друзья) перечитываются
   const changed = (rel, r, u) => {
     pane.querySelectorAll('.pp-row').forEach((row) => {
       if (row.dataset.handle !== u.handle) return;
@@ -126,65 +132,62 @@ export function peoplePane(ctx) {
   };
 
   async function loadMine() {
-    if (!cachedMe()) { mine = null; requests.hidden = friends.hidden = true; return; }
-    try { mine = await api('/api/me/friends'); } catch { return; }
-    if (!pane.isConnected) return;
-    paintMine();
+    if (!cachedMe()) { mine = null; paintMine(); return; }
+    try { mine = await api('/api/me/friends'); } catch { mine = null; }
+    if (pane.isConnected) paintMine();
   }
   function paintMine() {
-    const searching = q.length >= 2;
+    const searching = !!q;
+    const me = cachedMe();
     const inc = mine?.incoming || [];
+    const fr = mine?.friends || [];
     requests.hidden = searching || !inc.length;
     if (inc.length) fill(requests, h('h3', { class: 'cb-h' }, t('ppRequests'), h('span', { class: 'count', text: nf(inc.length) })), h('div', { class: 'pp-rows' }, inc.map((u) => personRow(u, ctx, { onChange: changed }))));
-    const fr = mine?.friends || [];
     friends.hidden = searching || !fr.length;
     if (fr.length) {
       fill(friends, h('div', { class: 'cb-h-row' }, h('h3', { class: 'cb-h', text: `${t('ppFriends')} · ${nf(fr.length)}` }),
         h('button', { class: 'link-btn', onClick: () => friendsSheet(ctx, { onFind: () => input.focus() }) }, t('ppAll'))),
       h('div', { class: 'pp-strip' }, fr.slice(0, 20).map((u) => h('button', { class: 'pp-face', onClick: () => ctx.go('#/u/' + u.handle) }, avatarEl(u, 54), h('small', { text: u.name })))));
     }
+    // Пока друзей и заявок нет — как найти друга
+    intro.hidden = searching || inc.length > 0 || fr.length > 0;
+    if (!intro.hidden) fill(intro, h('div', { class: 'pstate pp-empty' }, h('div', { class: 'empty-ic' }, icon('users', 34)), h('h2', { text: t('ppFindTitle') }), h('p', { class: 'muted', text: t('ppFindText') })));
+    meBox.hidden = searching || !me;
+    if (me) {
+      fill(meBox, h('div', { class: 'pp-me-card' },
+        h('span', { class: 'pp-me-text' }, h('small', { class: 'muted', text: t('ppMyNick') }), h('strong', { text: '@' + me.handle })),
+        h('button', { class: 'btn small primary', onClick: () => shareMe(me) }, icon('share', 16), t('ppShare'))));
+    }
   }
 
-  async function loadList(reset) {
+  async function find() {
     const my = ++seq;
-    if (reset) {
-      offset = 0;
-      fill(list, h('div', { class: 'ab-loading' }, h('span', { class: 'spinner small' })));
-      more.hidden = true;
-    }
-    more.disabled = true;
+    paintMine();
+    if (!q) { result.hidden = true; fill(result); return; }
+    result.hidden = false;
+    if (!NICK.test(q)) { fill(result, h('p', { class: 'muted small pp-none', text: t('ppBadNick') })); return; }
+    fill(result, h('div', { class: 'ab-loading' }, h('span', { class: 'spinner small' })));
     let d;
-    try { d = await api(`/api/people?q=${encodeURIComponent(q)}&offset=${offset}`); }
-    catch (e) {
-      if (my !== seq) return;
-      more.disabled = false;
-      if (reset) fill(list, h('p', { class: 'muted small center', text: errorText(e) }));
-      return;
-    }
+    try { d = await api('/api/people?q=' + encodeURIComponent(q)); }
+    catch (e) { if (my === seq) fill(result, h('p', { class: 'muted small pp-none', text: errorText(e) })); return; }
     if (my !== seq || !pane.isConnected) return;
-    const rows = d.users.map((u) => personRow(u, ctx, { onChange: changed }));
-    if (reset) {
-      const searching = q.length >= 2;
-      fill(list, rows.length ? [h('h3', { class: 'cb-h', text: searching ? t('abFound') : t('ppReaders') }), h('div', { class: 'pp-rows' }, rows)]
-        : searching ? h('p', { class: 'muted small center pp-none', text: t('ppNothing') }) : empty('users', t('ppEmpty')));
-      stagger(rows, 10);
-    } else list.querySelector('.pp-rows')?.append(...rows);
-    offset = d.next ?? offset;
-    more.hidden = d.next == null;
-    more.disabled = false;
+    fill(result, d.users.length
+      ? h('div', { class: 'pp-rows' }, d.users.map((u) => personRow(u, ctx, { onChange: changed })))
+      : h('p', { class: 'muted small pp-none', text: t('ppNoNick', { nick: q }) }));
   }
 
   input.addEventListener('input', debounce(() => {
-    const v = input.value.trim().replace(/^@+/, '');
+    const v = input.value.trim().toLowerCase().replace(/^@+/, '');
     if (v === q) return;
     q = v;
-    if (mine) paintMine();
-    loadList(true);
-  }, 300));
+    find();
+  }, 350));
+  const refreshAll = () => Promise.all([loadMine(), find()]);
   const offAuth = onAuth(() => { if (pane.isConnected) refreshAll(); });
   pane.refresh = refreshAll;
   pane.cleanup = offAuth;
-  refreshAll();
+  paintMine();
+  loadMine();
   return pane;
 }
 

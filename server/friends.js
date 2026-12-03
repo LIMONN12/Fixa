@@ -4,13 +4,12 @@
 // (declined = 1), и заявка больше не висит. Друзья — когда оба хотят дружить.
 // Старые подписки (до друзей) — friend = 0: это просто подписка на книги, а не заявка.
 import {
-  DAY, HttpError, now, out, readBody, limit, requireUser, requireActive, clampInt, text, likePattern,
-  privacyOf, PRIVACY_KEYS, PRIVACY_LEVELS, userSearch,
+  DAY, HttpError, now, out, readBody, limit, requireUser, requireActive, clampInt,
+  privacyOf, PRIVACY_KEYS, PRIVACY_LEVELS,
 } from './core.js';
 import { TITLES } from '../public/js/journey-rules.js';
 import { cleanLook, LOOK_DEFAULT } from '../public/js/items.js';
 
-const PAGE = 20;
 const titleId = (x) => (TITLES.some((t) => t.id === x) ? x : TITLES[0].id);
 
 /** Изменения приватности из запроса → поля таблицы users */
@@ -186,42 +185,18 @@ async function userFriends(c, handle) {
 }
 
 // ---------------- Поиск людей ----------------
-let searchFilled = false;
-/** Строка поиска у старых профилей (до 2.1) заполняется при первых поисках */
-async function backfillSearch(c) {
-  if (searchFilled) return;
-  const rows = (await c.db.prepare("SELECT id, handle, name FROM users WHERE search = '' LIMIT 400").all()).results;
-  for (let i = 0; i < rows.length; i += 50) {
-    await c.db.batch(rows.slice(i, i + 50).map((r) => c.db.prepare('UPDATE users SET search = ?1 WHERE id = ?2').bind(userSearch(r.handle, r.name), r.id)));
-  }
-  if (rows.length < 400) searchFilled = true;
-}
-
 /**
- * GET /api/people?q=…&offset=… — люди Fixa: по имени или @нику, а без запроса — читатели
- * с самым высоким уровнем. Кто выключил «Находить меня в поиске», здесь не появляется.
+ * GET /api/people?q=ник — найти человека можно, только зная его ник целиком (@ можно не писать).
+ * Списков «всех читателей» и поиска по имени нет. Кто выключил «Находить меня по нику», здесь не находится.
  */
 async function people(c) {
-  const q = text((c.url.searchParams.get('q') || '').slice(0, 40), { max: 40 }).replace(/^@+/, '').normalize('NFC').toLowerCase().replace(/ё/g, 'е').trim();
-  const offset = clampInt(c.url.searchParams.get('offset') || 0, 0, 400);
-  await limit(c, 'ppl:' + (c.user?.id || c.ip), 600, 3600);
-  const t = now();
-  const args = [t];
-  let where = 'u.findable = 1 AND u.banned < ?1';
-  if (c.user) { args.push(c.user.id); where += ` AND u.id != ?${args.length}`; }
-  let order = 'COALESCE(jl.level, 0) DESC, u.last_seen DESC';
-  if (q.length >= 2) {
-    await backfillSearch(c);
-    args.push(likePattern(q));
-    where += ` AND u.search LIKE ?${args.length} ESCAPE '\\'`;
-    args.push(q);
-    order = `(u.handle = ?${args.length}) DESC, ` + order;
-  } else if (q) return out(c, { users: [], next: null });
-  args.push(PAGE + 1, offset);
-  const rows = (await c.db.prepare(`SELECT ${PERSON_COLS} FROM users u LEFT JOIN journey jl ON jl.user_id = u.id WHERE ${where} ORDER BY ${order} LIMIT ?${args.length - 1} OFFSET ?${args.length}`)
-    .bind(...args).all()).results;
-  const page = rows.slice(0, PAGE);
-  return out(c, { users: await withRelations(c, page), next: rows.length > PAGE ? offset + PAGE : null });
+  const q = String(c.url.searchParams.get('q') || '').trim().toLowerCase().replace(/^@+/, '');
+  if (!/^[a-z0-9_]{3,20}$/.test(q)) return out(c, { users: [] });
+  await limit(c, 'ppl:' + (c.user?.id || c.ip), 300, 3600);
+  const row = await c.db.prepare(`SELECT ${PERSON_COLS} FROM users u LEFT JOIN journey jl ON jl.user_id = u.id WHERE u.handle = ?1 AND u.findable = 1 AND u.banned < ?2`)
+    .bind(q, now()).first();
+  if (!row || row.id === c.user?.id) return out(c, { users: [] });
+  return out(c, { users: await withRelations(c, [row]) });
 }
 
 // ---------------- Что видно в профиле ----------------

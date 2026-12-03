@@ -182,7 +182,7 @@ test('приватность: Витрина, «Сейчас читаю» и д�
   assert.deepEqual((await f.cl.call('GET', '/api/users/owner1')).data.widgets.shelf, { locked: 'friends' });
 });
 
-test('поиск людей: по имени и @нику без учёта регистра, скрытые и ограниченные не находятся', async () => {
+test('поиск людей: только по нику целиком; списка «всех» нет; скрытые и ограниченные не находятся', async () => {
   const env = newEnv();
   const me = await user(env, 'searcher', 'Искатель');
   await user(env, 'mariya_k', 'Мария Ёлкина');
@@ -190,21 +190,21 @@ test('поиск людей: по имени и @нику без учёта ре
   const banned = await user(env, 'bannedone', 'Мария Ограниченная');
   env.DB.raw.prepare('UPDATE users SET banned = ? WHERE id = ?').run(Math.floor(Date.now() / 1000) + 86400, banned.id);
   await hidden.cl.call('PATCH', '/api/me', { privacy: { find: false } });
-  // Старый профиль без строки поиска (до 2.1) находится тоже
-  env.DB.raw.prepare("UPDATE users SET search = '' WHERE handle = 'mariya_k'").run();
-  const find = async (q) => (await me.cl.call('GET', '/api/people?q=' + encodeURIComponent(q))).data.users.map((u) => u.handle);
-  assert.deepEqual(await find('МАРИЯ'), ['mariya_k']);
-  assert.deepEqual(await find('елкина'), ['mariya_k']);
-  assert.deepEqual(await find('@mariya'), ['mariya_k']);
-  assert.deepEqual(await find('искатель'), [], 'себя не ищем');
-  assert.deepEqual(await find('м'), [], 'одной буквы мало');
-  // Без запроса — читатели Fixa (тоже без скрытых, ограниченных и меня)
-  const all = (await me.cl.call('GET', '/api/people')).data;
-  assert.deepEqual(all.users.map((u) => u.handle).sort(), ['mariya_k']);
-  assert.equal(all.users[0].relation, 'none');
-  assert.equal(all.users[0].level, 1);
-  // Гость тоже может искать
-  assert.deepEqual((await client(env).call('GET', '/api/people?q=hidden')).data.users, []);
+  const find = async (q, cl = me.cl) => (await cl.call('GET', '/api/people?q=' + encodeURIComponent(q))).data.users.map((u) => u.handle);
+  assert.deepEqual(await find('mariya_k'), ['mariya_k']);
+  assert.deepEqual(await find('@Mariya_K'), ['mariya_k'], 'регистр и @ не важны');
+  const one = (await me.cl.call('GET', '/api/people?q=mariya_k')).data.users[0];
+  assert.equal(one.relation, 'none');
+  assert.equal(one.level, 1);
+  assert.deepEqual(await find('mariya'), [], 'часть ника не подходит');
+  assert.deepEqual(await find('Мария'), [], 'по имени не ищем');
+  assert.deepEqual(await find(''), [], 'без запроса — никого');
+  assert.deepEqual((await me.cl.call('GET', '/api/people')).data.users, []);
+  assert.deepEqual(await find('searcher'), [], 'себя не ищем');
+  assert.deepEqual(await find('hiddenone'), [], 'скрылся из поиска');
+  assert.deepEqual(await find('bannedone'), [], 'ограниченный');
+  // Гость тоже может найти по нику
+  assert.deepEqual(await find('mariya_k', client(env)), ['mariya_k']);
   // По прямой ссылке скрытый профиль открывается
   assert.equal((await me.cl.call('GET', '/api/users/hiddenone')).status, 200);
 });

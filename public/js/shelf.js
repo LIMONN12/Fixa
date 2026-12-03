@@ -6,7 +6,7 @@ import { coverPalette } from './covers.js';
 import { GENRES } from './journey-rules.js';
 import { books, onJourney, state, setShelfView, shelves, addShelf, renameShelf, removeShelf } from './journey.js';
 import { bookCard, bookCover } from './journey-ui.js';
-import { look, setLook, itemsOf, isUnlocked, condText, isNew, markSeen } from './cosmetics.js';
+import { look, setLook, itemsOf, isUnlocked, condText, isNew, markSeen, byId, PLACES, takeNew } from './cosmetics.js';
 import { itemIcon } from './decor.js';
 import { condVars } from './world.js';
 
@@ -18,6 +18,10 @@ const AUTHOR_MARKS = [5, 10, 20];
 let lastSection = 'all';
 
 const hash = (s) => { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; };
+// Новое для Витрины, показанное при входе: точки гаснут сразу, метка «Новое» держится, пока человек здесь
+let fresh = new Set();
+const freshIn = (cat) => [...fresh].some((id) => byId(id)?.cat === cat);
+const newTag = () => h('span', { class: 'pick-new', text: t('newItem') });
 const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е');
 
 export function renderShelf(root, ctx, { animate = false } = {}) {
@@ -35,15 +39,28 @@ export function renderShelf(root, ctx, { animate = false } = {}) {
       h('h1', { class: 'small-title', text: t('showcase') }),
       viewBtn,
       h('button', { class: 'pill vit-edit', onClick: () => {
-        editing = !editing;
-        if (editing && view() !== 'spines') setShelfView('spines');
-        if (editing) section = lastSection = 'all';
+        if (!editing) { startEditing(); return; }
+        editing = false;
         haptic();
         paint();
       } })),
     main, ctx.tabBar('world'));
   fill(root, page);
   let alive = true;
+  fresh = takeNew(PLACES.showcase);
+  const startEditing = () => {
+    editing = true;
+    if (view() !== 'spines') setShelfView('spines');
+    section = lastSection = 'all';
+    haptic();
+    paint();
+  };
+  // Что нового и где это найти — вместо точки без объяснений
+  const newCard = fresh.size ? h('section', { class: 'jr-card vit-new' },
+    h('div', { class: 'vit-new-head' }, h('span', { class: 'vit-new-ic', 'aria-hidden': 'true' }, icon('gift', 20)),
+      h('span', {}, h('strong', { text: t('vitNewTitle') }), h('small', { class: 'muted', text: t('vitNewText') }))),
+    h('div', { class: 'vit-new-items' }, [...fresh].map((id) => h('span', { class: 'vit-new-item' }, itemIcon(id, 40), h('small', { text: t('it_' + id) })))),
+    h('button', { class: 'btn small primary', onClick: startEditing }, icon('sparkle', 16), t('decorate'))) : null;
   const view = () => (VIEWS.includes(state.shelfView) ? state.shelfView : 'spines');
   const search = h('label', { class: 'search' }, icon('search', 18),
     h('input', { type: 'search', placeholder: t('shSearch'), 'aria-label': t('shSearch'), onInput: debounce((e) => { query = e.target.value; paintContent(); }, 120) }));
@@ -61,7 +78,8 @@ export function renderShelf(root, ctx, { animate = false } = {}) {
       class: 'gchip', role: 'tab', 'aria-selected': String(sec === section), 'aria-pressed': String(sec === section), dataset: { sec },
       onClick: () => { section = lastSection = sec; haptic(); paint(); },
     }, t(SEC_LABEL[sec]), sec in count && count[sec] ? h('span', { class: 'gchip-n', text: ' ' + nf(count[sec]) }) : null)));
-    if (!main.contains(content)) fill(main, all.length > 6 ? search : null, chips, content);
+    if (!main.contains(content)) fill(main, newCard, all.length > 6 ? search : null, chips, content);
+    if (newCard) newCard.hidden = editing;
     paintContent();
   }
 
@@ -184,7 +202,8 @@ function vitrina(list, open, { editing, repaint }) {
     garland(l.vit.lights), spines(list, open, deco));
   if (!editing) return box;
   const opt = (cat, label, cur, key) => h('button', { class: 'vit-opt', onClick: () => optionSheet(cat, label, cur, (id) => { setLook({ vit: { [key]: id } }); repaint(); }) },
-    itemIcon(cur, 30), h('span', {}, h('small', { class: 'muted', text: label }), h('strong', { text: t('it_' + cur) })));
+    itemIcon(cur, 30), h('span', {}, h('small', { class: 'muted', text: label }), h('strong', { text: t('it_' + cur) })),
+    freshIn(cat) ? h('i', { class: 'opt-dot', 'aria-hidden': 'true' }) : null);
   return h('div', { class: 'vit-wrap' },
     h('div', { class: 'jr-card vit-help' },
       h('p', { class: 'muted small', text: t('vitHelp') }),
@@ -194,7 +213,7 @@ function vitrina(list, open, { editing, repaint }) {
 function decoSlot(deco, i) {
   const id = deco.items[i];
   if (!id && !deco.editing) return null;
-  if (!id) return h('button', { class: 'sp-slot', 'aria-label': t('vitAdd'), onClick: () => deco.onPick(i) }, icon('plus', 20));
+  if (!id) return h('button', { class: 'sp-slot', 'aria-label': t('vitAdd'), onClick: () => deco.onPick(i) }, icon('plus', 20), freshIn('deco') ? h('i', { class: 'opt-dot', 'aria-hidden': 'true' }) : null);
   return h('span', { class: 'sp-deco' + (deco.editing ? ' edit' : '') },
     deco.editing ? h('button', { class: 'sp-deco-pick', 'aria-label': t('vitChange'), onClick: () => deco.onPick(i) }, itemIcon(id, 54)) : itemIcon(id, 54),
     deco.editing ? h('button', { class: 'sp-deco-x', 'aria-label': t('vitRemove'), onClick: () => {
@@ -217,7 +236,7 @@ function decoPicker(row, repaint) {
       haptic();
       s.close();
       repaint();
-    } }, open && isNew(it.id) ? h('span', { class: 'pick-new', text: t('newItem') }) : null, open ? null : h('span', { class: 'pick-lock', 'aria-hidden': 'true' }, icon('lock', 13)),
+    } }, open && (isNew(it.id) || fresh.has(it.id)) ? newTag() : null, open ? null : h('span', { class: 'pick-lock', 'aria-hidden': 'true' }, icon('lock', 13)),
       itemIcon(it.id, 40), h('span', { class: 'pick-name', text: t('it_' + it.id) }), c ? h('small', { class: 'pick-cond', text: t(c.key, condVars(c)) }) : null);
   }));
   const s = sheet(h('div', {}, h('h3', { class: 'sheet-title', text: t('vitPick') }), h('p', { class: 'muted small', text: t('vitPickText') }), grid), { tall: true, label: t('vitPick') });
@@ -229,7 +248,7 @@ function optionSheet(cat, label, cur, onPick) {
     return h('button', { class: 'pick' + (cur === it.id ? ' on' : '') + (open ? '' : ' locked'), 'aria-disabled': open ? null : 'true', onClick: () => {
       if (!open) return;
       markSeen(it.id); haptic(); s.close(); onPick(it.id);
-    } }, open ? null : h('span', { class: 'pick-lock', 'aria-hidden': 'true' }, icon('lock', 13)), itemIcon(it.id, 40),
+    } }, open && (isNew(it.id) || fresh.has(it.id)) ? newTag() : null, open ? null : h('span', { class: 'pick-lock', 'aria-hidden': 'true' }, icon('lock', 13)), itemIcon(it.id, 40),
       h('span', { class: 'pick-name', text: t('it_' + it.id) }), c ? h('small', { class: 'pick-cond', text: t(c.key, condVars(c)) }) : null);
   }));
   const s = sheet(h('div', {}, h('h3', { class: 'sheet-title', text: label }), grid), { label });

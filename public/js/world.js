@@ -6,7 +6,7 @@ import { stats, dayKey, onStats } from './stats.js';
 import { journey, onJourney, allReads, markVisited } from './journey.js';
 import { dayNum, keyOf, questsFor, weeklyFor, weekOf, questValue, weeklyValue, QUESTS, WEEKLY, RULES } from './journey-rules.js';
 import { ogonyok, stageOf, moodOf, STAGES } from './ogonyok.js';
-import { look, setLook, ogName, itemsOf, isUnlocked, condText, isNew, markSeen, markStart, seasonDays, byId } from './cosmetics.js';
+import { look, setLook, ogName, itemsOf, isUnlocked, condText, isNew, markSeen, markStart, seasonDays, byId, PLACES, newIn, takeNew } from './cosmetics.js';
 import { itemIcon } from './decor.js';
 
 const PARSER = () => new DOMParser();
@@ -147,9 +147,9 @@ function info(j, ctx) {
 
 function quickRow(ctx) {
   const b = (ic, label, hash, dot) => h('button', { class: 'world-quick', onClick: () => ctx.go(hash) }, icon(ic, 21), h('span', { text: label }), dot ? h('i', { class: 'tab-dot', 'aria-hidden': 'true' }) : null);
-  const newWard = ['hat', 'neck', 'glasses', 'skin'].some((c) => itemsOf(c).some((x) => isNew(x.id)));
-  const newDeco = ['deco', 'wall', 'wood', 'lights'].some((c) => itemsOf(c).some((x) => isNew(x.id)));
-  const newHome = ['rwall', 'floor', 'window', 'room'].some((c) => itemsOf(c).some((x) => isNew(x.id)));
+  const newWard = newIn(PLACES.wardrobe).length > 0;
+  const newDeco = newIn(PLACES.showcase).length > 0;
+  const newHome = newIn(PLACES.home).length > 0;
   return h('nav', { class: 'world-quicks', 'aria-label': t('world') },
     b('house', t('home'), '#/world/home', newHome), b('hanger', t('wardrobe'), '#/world/wardrobe', newWard),
     b('books', t('showcase'), '#/world/showcase', newDeco), b('route', t('path'), '#/world/path'));
@@ -275,6 +275,11 @@ function subHeader(ctx, title, extra = null) {
     h('h1', { class: 'small-title', text: title }), extra);
 }
 
+// Новое, показанное на этом экране: метка «Новое» держится, пока человек здесь (точки уже погасли)
+let shown = new Set();
+const freshIn = (cats) => [...shown].some((id) => cats.includes(byId(id)?.cat));
+const newDot = () => h('i', { class: 'opt-dot', 'aria-hidden': 'true' });
+
 /** Плитки выбора вещей одной категории */
 function picker(cat, current, onPick, { none = false, multi = false } = {}) {
   const items = itemsOf(cat);
@@ -283,7 +288,7 @@ function picker(cat, current, onPick, { none = false, multi = false } = {}) {
     const open = it.id === 'none' || isUnlocked(it.id);
     const on = multi ? current.includes(it.id) : current === it.id;
     const c = open ? null : condText(it);
-    const fresh = open && isNew(it.id);
+    const fresh = open && (isNew(it.id) || shown.has(it.id));
     return h('button', {
       class: 'pick' + (on ? ' on' : '') + (open ? '' : ' locked'), 'aria-pressed': String(on), 'aria-disabled': open ? null : 'true',
       onClick: () => {
@@ -309,13 +314,17 @@ function renderWardrobe(root, ctx) {
   const main = h('main', { class: 'lib-main world-sub' });
   const page = h('div', { class: 'page world-page' }, subHeader(ctx, t('wardrobe'), h('button', { class: 'pill ghost', onClick: () => { setLook({ hat: 'none', neck: 'none', glasses: false }); paint(); } }, t('takeOff'))), main, ctx.tabBar('world'));
   fill(root, page);
-  let tab = 'clothes';
+  shown = takeNew(PLACES.wardrobe);
+  const CLOTHES = ['hat', 'neck', 'glasses'];
+  // Новое только у фонаря — сразу открываем вкладку «Фонарь»
+  let tab = freshIn(['skin']) && !freshIn(CLOTHES) ? 'lantern' : 'clothes';
   function paint() {
     const l = look();
     const stage = h('div', { class: 'ward-stage' }, h('div', { class: 'ward-og' }, myOgonyok(150, { mood: 'joy' })),
       h('span', { class: 'ward-name', text: `${ogName(t('ogName'))} · ${t('st_' + STAGES[stageOf(journey().level || 1) - 1].id)}` }));
     const tabs = h('div', { class: 'seg', role: 'tablist' },
-      ['clothes', 'lantern'].map((k) => h('button', { role: 'tab', 'aria-selected': String(tab === k), class: tab === k ? 'on' : '', onClick: () => { tab = k; paint(); } }, t('wt_' + k))));
+      ['clothes', 'lantern'].map((k) => h('button', { role: 'tab', 'aria-selected': String(tab === k), class: tab === k ? 'on' : '', onClick: () => { tab = k; paint(); } }, t('wt_' + k),
+        freshIn(k === 'clothes' ? CLOTHES : ['skin']) ? newDot() : null)));
     const body = tab === 'clothes'
       ? [h('h3', { class: 'pick-h', text: t('wHead') }), picker('hat', l.hat, (id) => { setLook({ hat: id }); paint(); }, { none: true }),
         h('h3', { class: 'pick-h', text: t('wNeck') }), picker('neck', l.neck, (id) => { setLook({ neck: id }); paint(); }, { none: true }),
@@ -376,11 +385,13 @@ function renderHome(root, ctx) {
   const main = h('main', { class: 'world-sub home-sub' });
   const page = h('div', { class: 'page world-page' }, subHeader(ctx, look().name ? t('homeTitleNamed', { name: look().name }) : t('homeTitle'), h('button', { class: 'pill ghost', onClick: () => ctx.go('#/world/wardrobe') }, icon('hanger', 16), t('wardrobe'))), main, ctx.tabBar('world'));
   fill(root, page);
-  let cat = 'rwall';
+  shown = takeNew(PLACES.home);
+  // Открываем тот раздел, где есть новое
+  let cat = PLACES.home.find((c) => freshIn([c])) || 'rwall';
   function paint() {
     const l = look();
     const room = h('div', { class: 'room' }, art(roomArt(l), 'room-art fx-anim'), h('div', { class: 'room-og' }, myOgonyok(78)));
-    const cats = h('div', { class: 'gchips', role: 'tablist' }, ['rwall', 'floor', 'window', 'room'].map((c) => h('button', { class: 'gchip', role: 'tab', 'aria-pressed': String(cat === c), 'aria-selected': String(cat === c), onClick: () => { cat = c; paint(); } }, t('hc_' + c))));
+    const cats = h('div', { class: 'gchips', role: 'tablist' }, PLACES.home.map((c) => h('button', { class: 'gchip', role: 'tab', 'aria-pressed': String(cat === c), 'aria-selected': String(cat === c), onClick: () => { cat = c; paint(); } }, t('hc_' + c), freshIn([c]) ? newDot() : null)));
     const cur = cat === 'rwall' ? l.room.wall : cat === 'floor' ? l.room.floor : cat === 'window' ? l.room.window : l.room.items;
     const pick = picker(cat, cur, (id) => {
       if (cat === 'room') {

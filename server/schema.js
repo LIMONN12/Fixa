@@ -89,7 +89,8 @@ const MIGRATIONS = [
   // 4: прочтения книг без файла (1 — страницы отмечены, 2 — добавлена уже прочитанной)
   [4, 'ALTER TABLE reads ADD COLUMN kind INTEGER NOT NULL DEFAULT 0'],
   // 5: друзья — заявка в друзья это подписка с friend = 1 (как во ВКонтакте); declined — заявку отклонили
-  // или из друзей убрали, а человек остался в подписчиках. Приватность профиля и поиск людей.
+  // или из друзей убрали, а человек остался в подписчиках. Приватность профиля; findable — находят ли по нику.
+  // (users.search с 2.1.1 не используется: людей ищут только по точному нику.)
   [5, 'ALTER TABLE follows ADD COLUMN friend INTEGER NOT NULL DEFAULT 0'],
   [5, 'ALTER TABLE follows ADD COLUMN declined INTEGER NOT NULL DEFAULT 0'],
   [5, "ALTER TABLE users ADD COLUMN privacy TEXT NOT NULL DEFAULT ''"],

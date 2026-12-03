@@ -25,7 +25,7 @@ import { initBounce } from './bounce.js';
 import { supportSheet, supportBanner, maybeRemind, countOpen, openPatreon } from './support.js';
 import { importFile, ImportError, ACCEPT, MAX_FILE_MB, textToBook, htmlToBook, sanitizeBook } from './importers/index.js';
 import { initJourney, onJourney, state as journeyState } from './journey.js';
-import { freshUnlocks, onStart, currentThemeOk, markStart, setLook, byId } from './cosmetics.js';
+import { freshUnlocks, onStart, currentThemeOk, markStart, setLook, byId, worldHasNew, onSeen } from './cosmetics.js';
 import { ogonyok } from './ogonyok.js';
 import { addBookSheet } from './addbook.js';
 import { whatsNewSheet, whatsNewSeen, markWhatsNew } from './help.js';
@@ -65,8 +65,10 @@ onJourney((type, p) => {
     const title = TITLES.find((x) => x.id === p.title);
     badgeToast({ icon: title?.icon || '⭐', label: t('jLevelToast'), name: p.newTitle ? `${t('jLevel', { n: p.level })} · ${t('ti_' + p.title)}` : t('jLevel', { n: p.level }) });
   }
-  if (type === 'visited' && !(journeyState.lookNew || []).length) document.querySelector('.tab.world-tab .tab-dot')?.remove();
+  if (type === 'visited' && !worldHasNew()) document.querySelector('.tab.world-tab .tab-dot')?.remove();
 });
+// Новое посмотрели (Наряды, Домик, Витрина) — точка на «Мире» гаснет сразу
+onSeen(() => { if (journeyState.visited && !worldHasNew()) document.querySelector('.tab.world-tab .tab-dot')?.remove(); });
 
 // ---------------- Подарки: новые украшения ----------------
 // Открылась вещь (за шаг «С чего начать», достижение, серию, событие) — короткое поздравление и точка на «Мире».
@@ -82,7 +84,7 @@ function checkGifts(delay = 1200) {
     const fresh = freshUnlocks();
     for (const id of fresh.slice(0, 3)) badgeToast({ node: itemIcon(id, 30), label: t(giftLabel(id)), name: t('it_' + id) });
     const tab = document.querySelector('.tab.world-tab');
-    if (fresh.length && tab && !tab.querySelector('.tab-dot')) tab.append(h('i', { class: 'tab-dot', 'aria-hidden': 'true' }));
+    if (fresh.length && worldHasNew() && tab && !tab.querySelector('.tab-dot')) tab.append(h('i', { class: 'tab-dot', 'aria-hidden': 'true' }));
   }, delay);
 }
 initJourney().then(() => {
@@ -230,7 +232,7 @@ function hello() {
 function tabBar(active) {
   const me = cachedMe();
   // Точка: непрочитанные уведомления в профиле или ещё не открытый «Путь»
-  const dot = (key) => (key === 'me' && me?.unread) || (key === 'world' && (!journeyState.visited || (journeyState.lookNew || []).length > 0));
+  const dot = (key) => (key === 'me' && me?.unread) || (key === 'world' && (!journeyState.visited || worldHasNew()));
   const tab = (key, hash, ic, label) => h('button', {
     class: 'tab ' + key + '-tab' + (active === key ? ' on' : ''), 'aria-current': active === key ? 'page' : null,
     onClick: () => { if (view.key === key) window.scrollTo({ top: 0, behavior: 'smooth' }); else ctx.go(hash); },

@@ -156,7 +156,7 @@ export const pubUser = (u) => ({ handle: u.handle, name: u.name, bio: u.bio, ava
 
 // ---------------- Приватность профиля ----------------
 // Кто видит Витрину (прочитанное), «Сейчас читаю» и список друзей: все, друзья или только сам человек.
-// Огонёк, уровень, достижения и цифры видны всем. find — показывать ли человека в поиске людей.
+// Огонёк, уровень, достижения и цифры видны всем. find — находят ли человека по нику.
 export const PRIVACY_KEYS = ['shelf', 'reading', 'friends'];
 export const PRIVACY_LEVELS = ['all', 'friends', 'me'];
 export function privacyOf(u) {
@@ -167,8 +167,6 @@ export function privacyOf(u) {
   res.find = u?.findable !== 0;
   return res;
 }
-/** Строка для поиска людей: ник и имя в нижнем регистре (ё → е) */
-export const userSearch = (handle, name) => `${handle} ${name}`.normalize('NFC').toLowerCase().replace(/ё/g, 'е');
 
 export const meUser = (u, c) => ({
   ...pubUser(u), id: u.id, isAdmin: u.is_admin > 0, role: u.is_admin === 1 ? 'admin' : u.is_admin === 2 ? 'mod' : 'user', privacy: privacyOf(u),
