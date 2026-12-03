@@ -256,8 +256,8 @@ await step('Владелец убирает обложку — в каталог
 await step('Настройки: аватар круглый, не растянут', async () => {
   const { page } = A;
   await closeSheets(page);
-  await page.goto(url + '/#/');
-  await page.locator('.lib-bar .icon-btn[aria-label="Настройки"], .lib-bar button[aria-label="Настройки"]').first().click();
+  await page.goto(url + '/#/me');
+  await page.locator('.page.me .me-settings').click();
   await page.waitForSelector('dialog .settings');
   const box = await page.locator('dialog .settings .group-row .avatar').first().boundingBox();
   assert(box && Math.abs(box.width - box.height) < 1, 'ширина = высоте: ' + JSON.stringify(box));

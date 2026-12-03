@@ -352,6 +352,7 @@ function settingsSheet(back = '#/') {
         h('input', { type: 'checkbox', role: 'switch', checked: settings.haptics !== false, onChange: (e) => { setSetting('haptics', e.target.checked); if (e.target.checked) haptic(12); } })) : null),
     h('section', { class: 'group' },
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/me/help'), 220); } }, icon('compass'), t('helpTitle'), h('span', { class: 'chev', text: '›' })),
+      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => whatsNewSheet(ctx), 220); } }, icon('sparkle'), t('wnRow'), h('span', { class: 'chev', text: '›' })),
       h('a', { class: 'group-row', href: legalUrl(CONFIG.privacyUrl), target: '_blank', rel: 'noopener' }, t('privacy')),
       h('a', { class: 'group-row', href: legalUrl(CONFIG.termsUrl), target: '_blank', rel: 'noopener' }, t('terms'))),
     h('p', { class: 'muted small center', text: 'Fixa · v' + CONFIG.version + ' · ' + t('freeForever') }));
@@ -365,7 +366,7 @@ function settingsSheet(back = '#/') {
 function onboarding() {
   let page = 0;
   const startLang = lang;
-  const steps = () => ['lang', 'hello', 'toggle', 'name', 'goal', ...(shouldOfferInstall() ? ['install'] : []), 'book'];
+  const steps = () => ['lang', 'hello', 'toggle', 'name', 'goal', 'book', ...(shouldOfferInstall() ? ['install'] : [])];
   const stage = h('div', { class: 'ob-stage' });
   const dots = h('div', { class: 'dots' });
   const next = h('button', { class: 'btn primary big', onClick: () => {
@@ -414,12 +415,12 @@ function onboarding() {
     }
     if (kind === 'book') {
       const fileInput = h('input', { type: 'file', class: 'visually-hidden', accept: IS_IOS || IS_ANDROID ? null : ACCEPT, tabindex: '-1',
-        onChange: (e) => { const f = e.target.files?.[0]; if (f) { after = () => importFromFile(f); finish(); } } });
+        onChange: (e) => { const f = e.target.files?.[0]; if (f) { after = () => importFromFile(f); afterBook(); } } });
       return h('div', { class: 'ob-books' },
         h('label', { class: 'ab-path ab-read', role: 'button', tabindex: '0', onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } } },
           h('span', { class: 'ab-ic', 'aria-hidden': 'true' }, icon('book', 24)),
           h('span', { class: 'ab-text' }, h('strong', { text: t('abReadTitle') }), h('span', { text: t('abReadText') }), h('b', { text: t('abReadNote') })), fileInput),
-        h('button', { class: 'ab-path ab-track', onClick: () => { after = () => addBookSheet(ctx, { search: true }); finish(); } },
+        h('button', { class: 'ab-path ab-track', onClick: () => { after = () => addBookSheet(ctx, { search: true }); afterBook(); } },
           h('span', { class: 'ab-ic', 'aria-hidden': 'true' }, icon('paper', 24)),
           h('span', { class: 'ab-text' }, h('strong', { text: t('abTrackTitle') }), h('span', { text: t('abTrackText') }), h('b', { text: t('abTrackNote') }))));
     }
@@ -462,11 +463,16 @@ function onboarding() {
         h('p', { class: 'muted', text: p.text }), demo(kind)));
     }
     dots.replaceChildren(...list.map((_, i) => h('span', { class: i === page ? 'on' : '' })));
-    next.textContent = kind === 'book' ? t('obLater') : page < list.length - 1 ? t('continue') : t('startReading');
+    next.textContent = kind === 'book' && page === list.length - 1 ? t('obLater') : page < list.length - 1 ? t('continue') : t('startReading');
     el.setAttribute('aria-label', kind === 'hello' ? t('obHelloTitle') : PAGES[kind]().title.replace('\n', ' '));
     if (kind === 'name') setTimeout(() => stage.querySelector('.ob-name')?.focus(), 350);
   }
 
+  // Книгу выбрали: дальше — установка (если она есть), а книга откроется после знакомства
+  function afterBook() {
+    const list = steps();
+    if (list[page] === 'book' && page < list.length - 1) { page++; paint(); } else finish();
+  }
   // Имя Огонька — если его ввели
   function saveName() {
     const nm = ogName.replace(/\s+/g, ' ').trim().slice(0, 16);
@@ -647,7 +653,7 @@ const TABS = ['library', 'world', 'portal', 'me'];
 const tabOf = (key) => (key === 'admin' ? 'me' : key === 'path' || key === 'showcase' || key.startsWith('world') ? 'world' : key.startsWith('user:') ? 'portal' : TABS.find((k) => k === key) || 'library');
 function onHashChange() {
   // Лист открыт переходом внутри приложения — пометим запись истории, чтобы закрытие вернуло шаг назад
-  if (/^#\/(settings|stats)$|^#\/portal\/b\//.test(location.hash) && !history.state) history.replaceState({ fxSheet: location.hash }, '');
+  if (/^#\/(settings|stats|me\/settings|me\/look|me\/help)$|^#\/portal\/b\//.test(location.hash) && !history.state) history.replaceState({ fxSheet: location.hash }, '');
   const next = parseHash(location.hash || '#/');
   const prev = lastKey;
   const toReader = next.key.startsWith('read:'), fromReader = prev.startsWith('read:');

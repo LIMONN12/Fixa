@@ -475,3 +475,9 @@ addStrings({
   ru: { giftOg: 'Новый наряд для Огонька', giftHome: 'Подарок для домика', giftTheme: 'Новая тема оформления', shEarlier: 'Раньше' },
   uk: { giftOg: 'Нове вбрання для Вогника', giftHome: 'Подарунок для будиночка', giftTheme: 'Нова тема оформлення', shEarlier: 'Раніше' },
 });
+
+addStrings({
+  en: { wnRow: 'What’s new in 2.0' },
+  ru: { wnRow: 'Что нового в 2.0' },
+  uk: { wnRow: 'Що нового у 2.0' },
+});

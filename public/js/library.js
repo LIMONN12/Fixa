@@ -414,7 +414,7 @@ export async function renderLibraryPage(api) {
     const sub = mode === 'shelves'
       ? `${nf(list.length)} ${pl(list.length, 'books')} · ${nf(libShelves().length)} ${pl(libShelves().length, 'shelves')}`
       : nTrack ? t('lbSub', { n: nf(list.length), b: pl(list.length, 'books'), a: nf(nFixa), c: nf(nTrack) }) : `${nf(list.length)} ${pl(list.length, 'books')}`;
-    const header = h('header', { class: 'lb-head' },
+    const header = h('header', { class: 'lib-bar lb-head' },
       h('div', { class: 'lb-titles' }, h('h1', { text: t('library') }), h('small', { class: 'muted', text: sub })),
       h('div', { class: 'lm-toggle', role: 'group', 'aria-label': t('lbView') }, toggle('list', 'list', t('lbViewList')), toggle('shelves', 'shelves', t('lbViewShelves'))),
       h('button', { class: 'lb-add', 'aria-label': t('abTitle'), onClick: () => addBookSheet(api.addCtx) }, icon('plus', 26)));

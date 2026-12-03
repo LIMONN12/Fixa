@@ -73,7 +73,8 @@ async function noOverflow(page, where) {
     for (const el of document.querySelectorAll('body *')) {
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || cs.position === 'fixed' && el.closest('.toast')) continue;
-      if (el.closest('.pg-pages, .pg-stage, .carousel, .lib-carousel, .h-scroll, .shelf-row, .pchips, .tabs-scroll, .confetti')) continue;
+      // Ленты, которые листаются вбок (чипы жанров, полки), — частично видимая карточка у края там по замыслу
+      if (el.closest('.pg-pages, .pg-stage, .carousel, .lib-carousel, .h-scroll, .shelf-row, .pchips, .gchips, .lb-chips, .ls-books, .cb-strip, .tabs-scroll, .confetti')) continue;
       const b = el.getBoundingClientRect();
       if (b.width && b.height && b.right > vw + 1.5 && b.left < vw) bad.push(`${el.tagName.toLowerCase()}.${String(el.className?.baseVal ?? el.className).split(' ').slice(0, 2).join('.')} → ${Math.round(b.right)}`);
     }
@@ -92,7 +93,8 @@ await step('Android Chrome: язык → три шага → инструкци�
   await page.click('.ob-lang:has-text("Українська")');
   assert((await page.textContent('.ob-page h1')).includes('Оберіть мову'), 'украинский применился сразу');
   const n = await toLastStep(page);
-  assert(n === 5, 'шагов: ' + n);
+  // Язык, Огонёк, выделение, имя, цель, первая книга, установка
+  assert(n === 7, 'шагов: ' + n);
   assert((await page.textContent('.ob-page h1')).includes('Установіть Fixa'), 'заголовок установки (UK)');
   const st = await stepsText(page);
   assert(st.length === 3 && st[0].includes('⋮') && /Установити застосунок/.test(st[1]), 'шаги Chrome: ' + st.join(' | '));
@@ -170,8 +172,9 @@ await step('Установленное приложение: шага устан
   const { page, ctx } = await device('installed', { standalone: true });
   await page.goto(url);
   const n = await toLastStep(page);
-  assert(n === 4, 'шагов: ' + n);
+  assert(n === 6, 'шагов: ' + n);
   assert(await page.locator('.inst').count() === 0);
+  assert(/Позже|Пізніше|Later/.test(await page.textContent('.onboarding .btn.primary')), 'последний шаг — выбор первой книги');
   await ctx.close();
 });
 
@@ -242,16 +245,18 @@ await step('Читалка на 360 px и шрифты Android: Lora/Bitter/Mont
 await step('Кнопка «Назад»: закрытый лист настроек не оставляет «пустого» шага', async () => {
   await page.goto(url + '/#/portal');
   await page.waitForTimeout(400);
-  await page.click('.tabbar button:has-text("Библиотека"), .tabbar a:has-text("Библиотека")');
-  await page.waitForFunction(() => location.hash === '#/' || location.hash === '');
-  await page.waitForSelector('.lib-bar');
-  await page.click('.lib-bar [aria-label="Настройки"]');
+  // В 2.0 настройки — в профиле (шестерёнка в шапке)
+  await page.click('.tabbar button:has-text("Профиль"), .tabbar a:has-text("Профиль")');
+  await page.waitForFunction(() => location.hash === '#/me');
+  await page.waitForSelector('.page.me .lib-bar');
+  await page.click('.page.me .me-settings');
   await page.waitForSelector('dialog .settings');
-  assert(await page.evaluate(() => location.hash) === '#/settings');
+  assert(await page.evaluate(() => location.hash) === '#/me/settings');
   await page.keyboard.press('Escape'); // как системный «Назад» для открытого листа
-  await page.waitForFunction(() => location.hash !== '#/settings');
+  await page.waitForFunction(() => location.hash !== '#/me/settings');
   await page.waitForTimeout(300);
   assert(await page.locator('dialog[open]').count() === 0, 'лист закрыт');
+  assert(await page.evaluate(() => location.hash) === '#/me', 'остались в профиле');
   await page.goBack();
   await page.waitForFunction(() => location.hash === '#/portal', null, { timeout: 3000 });
 });

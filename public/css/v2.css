@@ -383,3 +383,15 @@
 .ob-goal.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .ob-goalnote { margin: 10px 0 0; }
 .ob-books { display: grid; gap: 12px; }
+
+/* Дети сеток не растягивают их шире экрана (длинные строки чипов прокручиваются внутри) */
+.club-panes > *, .club-pane > *, .cb-pane > *, .lb-box > *, .lb-list > *, .ab > *, .ab-search > *, .ab-results > *, .tk > *, .tk-log > *, .lk > *, .hp > *, .wn > *, .ls-editor > *, .sc-card > * { min-width: 0; }
+/* Колонка экрана — ровно по ширине экрана: широкое содержимое не растягивает страницу (360 px) */
+.lib-main { grid-template-columns: minmax(0, 1fr); }
+.install-text { min-width: 0; }
+@media (max-width: 380px) {
+  .install { gap: 8px; padding: 12px; }
+  .install-ic { display: none; }
+}
+/* Поздравления (достижения, подарки) — только сообщение: касания проходят сквозь него */
+.badge-toast { pointer-events: none; }
