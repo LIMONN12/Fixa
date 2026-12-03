@@ -47,7 +47,7 @@ function next() {
   showing = true;
   const el = h('div', { class: 'badge-toast', role: 'status', 'aria-live': 'polite' },
     h('span', { class: 'badge-toast-ic', text: b.icon }),
-    h('span', { class: 'badge-toast-text' }, h('small', { text: t('badgeUnlocked') }), h('strong', { text: t('b_' + b.id) })));
+    h('span', { class: 'badge-toast-text' }, h('small', { text: b.label || t('badgeUnlocked') }), h('strong', { text: b.name || t('b_' + b.id) })));
   overlayHost().append(el);
   try { navigator.vibrate?.([10, 40, 10]); } catch {}
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('show')));

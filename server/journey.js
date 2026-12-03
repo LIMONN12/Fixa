@@ -1,0 +1,148 @@
+// «Путь читателя» на сервере: прочтения из приложения и итог (опыт, уровень, звание), который видят другие.
+// Правила — те же, что в приложении (public/js/journey-rules.js), поэтому числа совпадают.
+// Сервер не видит само чтение: он принимает факты, проверяет их на правдоподобие и считает опыт сам —
+// присланные «готовые» опыт и достижения не принимаются.
+import { out, readBody, limit, requireUser, clampInt, CTRL } from './core.js';
+import { computeJourney, GENRES, TITLES } from '../public/js/journey-rules.js';
+
+const DAY_MS = 864e5;
+const MAX_READS = 5000;   // прочтений на профиль
+const BATCH = 50;         // за один запрос
+const PULL = 500;         // отдаём за один запрос
+const MIN_TS = Date.UTC(2015, 0, 1);
+
+const READ_COLS = 'id, key, n, title, author, lang, genre, series, series_no, year, words, read_words, read_ms, started, finished, rating, fav, legacy, comeback, deleted, seq, updated';
+
+export const readOut = (r) => ({
+  id: r.id, key: r.key, n: r.n, title: r.title, author: r.author, lang: r.lang, genre: r.genre,
+  series: r.series, seriesNo: r.series_no, year: r.year, words: r.words, readWords: r.read_words, readMs: r.read_ms,
+  started: r.started, finished: r.finished, rating: r.rating, fav: !!r.fav, legacy: !!r.legacy, comeback: !!r.comeback,
+  deleted: !!r.deleted, updated: r.updated,
+});
+
+const str = (v, max) => (typeof v === 'string' ? v.normalize('NFC').replace(CTRL, '').replace(/\s+/g, ' ').trim().slice(0, max) : '');
+const int = (v, lo, hi) => clampInt(v, lo, hi);
+
+/** Прочтение из запроса → строка таблицы (или null, если оно неправдоподобно) */
+export function cleanRead(x, t) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+  const id = typeof x.id === 'string' && /^[\w-]{8,64}$/.test(x.id) ? x.id : null;
+  const key = typeof x.key === 'string' && /^h[0-9a-f]{8}$/.test(x.key) ? x.key : null;
+  if (!id || !key) return null;
+  const finished = int(x.finished, 0, t + DAY_MS);
+  if (finished < MIN_TS) return null;
+  const words = int(x.words, 0, 5e6);
+  return {
+    id, key, n: int(x.n, 1, 999),
+    title: str(x.title, 200), author: str(x.author, 200),
+    lang: typeof x.lang === 'string' && /^[a-z]{2}$/.test(x.lang) ? x.lang : '',
+    genre: GENRES.includes(x.genre) ? x.genre : '',
+    series: str(x.series, 200),
+    series_no: Math.min(9999, Math.max(0, Number(x.seriesNo) || 0)),
+    year: int(x.year, 0, 2100),
+    words,
+    read_words: Math.min(words, int(x.readWords, 0, 5e6)),
+    read_ms: int(x.readMs, 0, 365 * DAY_MS),
+    started: Math.min(int(x.started, 0, t + DAY_MS), finished),
+    finished,
+    rating: int(x.rating, 0, 5), fav: x.fav ? 1 : 0, legacy: x.legacy ? 1 : 0, comeback: x.comeback ? 1 : 0, deleted: x.deleted ? 1 : 0,
+  };
+}
+
+const NEXT_SEQ = '(SELECT COALESCE(MAX(seq), 0) + 1 FROM reads)';
+
+/**
+ * Пересчитать итог профиля по его статистике и прочтениям и сохранить (его видят другие).
+ * chosen — выбранное звание (undefined — оставить прежний выбор).
+ */
+export async function recompute(c, userId, chosen) {
+  const [st, rd, jr] = await c.db.batch([
+    c.db.prepare('SELECT data FROM user_stats WHERE user_id = ?1').bind(userId),
+    c.db.prepare('SELECT n, lang, genre, year, words, read_words, read_ms, started, finished, rating, legacy, comeback FROM reads WHERE user_id = ?1 AND deleted = 0').bind(userId),
+    c.db.prepare('SELECT data FROM journey WHERE user_id = ?1').bind(userId),
+  ]);
+  const parse = (s) => { try { const v = JSON.parse(s || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
+  const s = parse(st.results[0]?.data);
+  const reads = rd.results.map((r) => ({
+    n: r.n, lang: r.lang, genre: r.genre, year: r.year, words: r.words, readWords: r.read_words, readMs: r.read_ms,
+    started: r.started, finished: r.finished, rating: r.rating, legacy: !!r.legacy, comeback: !!r.comeback,
+  }));
+  const j = computeJourney({
+    days: s.days, booksFinished: s.booksFinished, bestStreak: s.bestStreak, flowBest: s.flowBest, tests: s.tests,
+    flags: s.flags, librarySize: s.librarySize, libraryMax: s.libraryMax, reads,
+  });
+  const prev = parse(jr.results[0]?.data);
+  const pick = chosen !== undefined ? chosen : (typeof prev.chosen === 'string' ? prev.chosen : '');
+  const title = pick && j.titles.includes(pick) ? pick : j.title;
+  await c.db.prepare('INSERT INTO journey (user_id, xp, level, title, data, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(user_id) DO UPDATE SET xp = ?2, level = ?3, title = ?4, data = ?5, updated = ?6')
+    .bind(userId, j.xp, j.level, title, JSON.stringify({ chosen: pick, unlocked: j.unlocked, breakdown: j.breakdown }), Date.now()).run();
+  return { xp: j.xp, level: j.level, title, chosen: pick, cur: j.cur, next: j.next, titles: j.titles, unlocked: j.unlocked, breakdown: j.breakdown };
+}
+
+async function changedSince(c, since) {
+  const rows = (await c.db.prepare(`SELECT ${READ_COLS} FROM reads WHERE user_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ${PULL + 1}`).bind(c.user.id, since).all()).results;
+  const more = rows.length > PULL;
+  const page = rows.slice(0, PULL);
+  return { reads: page.map(readOut), more, cursor: page.length ? page[page.length - 1].seq : since };
+}
+
+async function getJourney(c) {
+  requireUser(c);
+  const since = clampInt(c.url.searchParams.get('since') || 0, 0, 1e15);
+  const journey = await recompute(c, c.user.id);
+  return out(c, { journey, ...(await changedSince(c, since)) });
+}
+
+async function putJourney(c) {
+  requireUser(c);
+  await limit(c, 'jr:' + c.user.id, 600, 86400);
+  const body = await readBody(c, 160 * 1024);
+  const t = Date.now();
+  const incoming = (Array.isArray(body.reads) ? body.reads : []).slice(0, BATCH).map((x) => cleanRead(x, t)).filter(Boolean);
+  const accepted = [], rejected = [], skipped = [];
+  if (incoming.length) {
+    const ids = incoming.map((r) => r.id);
+    const ph = (n, from = 1) => Array.from({ length: n }, (_, i) => '?' + (i + from)).join(',');
+    const byId = new Map((await c.db.prepare(`SELECT ${READ_COLS}, user_id FROM reads WHERE id IN (${ph(ids.length)})`).bind(...ids).all()).results.map((r) => [r.id, r]));
+    const keys = [...new Set(incoming.map((r) => r.key))];
+    const byBook = new Map((await c.db.prepare(`SELECT ${READ_COLS} FROM reads WHERE user_id = ?1 AND key IN (${ph(keys.length, 2)})`).bind(c.user.id, ...keys).all()).results.map((r) => [`${r.key}:${r.n}`, r]));
+    let total = (await c.db.prepare('SELECT COUNT(*) AS n FROM reads WHERE user_id = ?1').bind(c.user.id).first())?.n || 0;
+    const stmts = [];
+    for (const r of incoming) {
+      const own = byId.get(r.id);
+      if (own && own.user_id !== c.user.id) { skipped.push(r.id); continue; }
+      if (own) {
+        // Меняться может только то, что человек правит сам; сколько и когда прочитано — нет
+        stmts.push(c.db.prepare(`UPDATE reads SET title = ?1, author = ?2, lang = ?3, genre = ?4, series = ?5, series_no = ?6, year = ?7, rating = ?8, fav = ?9, deleted = ?10, updated = ?11, seq = ${NEXT_SEQ} WHERE id = ?12 AND user_id = ?13`)
+          .bind(r.title, r.author, r.lang, r.genre, r.series, r.series_no, r.year, r.rating, r.fav, r.deleted, t, r.id, c.user.id));
+        accepted.push(r.id);
+        continue;
+      }
+      const dup = byBook.get(`${r.key}:${r.n}`);
+      if (dup) { rejected.push({ id: r.id, canonical: readOut(dup) }); continue; }
+      if (total >= MAX_READS) { skipped.push(r.id); continue; }
+      stmts.push(c.db.prepare(`INSERT INTO reads (id, user_id, key, n, title, author, lang, genre, series, series_no, year, words, read_words, read_ms, started, finished, rating, fav, legacy, comeback, deleted, seq, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ${NEXT_SEQ}, ?22)`)
+        .bind(r.id, c.user.id, r.key, r.n, r.title, r.author, r.lang, r.genre, r.series, r.series_no, r.year, r.words, r.read_words, r.read_ms, r.started, r.finished, r.rating, r.fav, r.legacy, r.comeback, r.deleted, t));
+      byBook.set(`${r.key}:${r.n}`, { ...r, seq: 0, updated: t });
+      total++;
+      accepted.push(r.id);
+    }
+    if (stmts.length) await c.db.batch(stmts);
+  }
+  const chosen = 'title' in body ? (typeof body.title === 'string' && TITLES.some((x) => x.id === body.title) ? body.title : '') : undefined;
+  const journey = await recompute(c, c.user.id, chosen);
+  const since = clampInt(body.since || 0, 0, 1e15);
+  return out(c, { journey, accepted, rejected, skipped, ...(await changedSince(c, since)) });
+}
+
+/** Уровень и звание для чужого профиля (если есть) */
+export async function publicJourney(c, userId) {
+  const r = await c.db.prepare('SELECT level, title FROM journey WHERE user_id = ?1').bind(userId).first();
+  return r ? { level: r.level, title: TITLES.some((x) => x.id === r.title) ? r.title : 'curious' } : null;
+}
+
+export const journeyRoutes = [
+  ['GET', /^\/api\/me\/journey$/, getJourney],
+  ['PUT', /^\/api\/me\/journey$/, putJourney],
+];
+

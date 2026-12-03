@@ -9,8 +9,11 @@ import { listDocs } from './db.js';
 import { publishDoc, fetchBook, localByCloudId, syncNow, restoreMissing, cloudState, onCloud, compressionSupported } from './cloud.js';
 import { CONFIG } from './config.js';
 import { setRefresh } from './bounce.js';
+import { GENRES, TITLES } from './journey-rules.js';
+import { journey, shownTitle } from './journey.js';
 
-export const GENRES = ['fiction', 'classics', 'fantasy', 'scifi', 'detective', 'romance', 'adventure', 'nonfiction', 'science', 'history', 'psychology', 'business', 'education', 'kids', 'poetry', 'other'];
+// Жанры — одни на всё приложение (портал, «Путь читателя», сервер)
+export { GENRES };
 const LANG_NAMES = { en: 'English', ru: 'Русский', uk: 'Українська', de: 'Deutsch', fr: 'Français', es: 'Español', pl: 'Polski', ro: 'Română' };
 const pcover = (b, cls) => coverEl({ id: 'p:' + b.id, title: b.title, author: b.author, src: coverSrc(b, cls !== 'cover-pbig') }, cls);
 /** Имя с отметкой команды Fixa (модераторы) */
@@ -290,7 +293,7 @@ export function bookSheet(id, ctx, { onChange, onClose } = {}) {
       main.disabled = true; main.classList.add('loading');
       try {
         const book = await fetchBook(id, b.size, (p) => { bar.firstChild.style.transform = `scaleX(${p})`; }, b.cover);
-        const doc = await ctx.saveBook(book, false, { cloudId: id, cloudOwn: !!d.own, source: 'portal' });
+        const doc = await ctx.saveBook(book, false, { cloudId: id, cloudOwn: !!d.own, source: 'portal', ...(GENRES.includes(b.genre) ? { genre: b.genre } : {}), ...(/^[a-z]{2}$/.test(b.lang || '') ? { lang: b.lang } : {}) });
         if (!doc) throw new Error('save');
         if (cachedMe() && !d.own) api(`/api/books/${id}/save`, { method: 'POST', body: {} }).catch(() => {});
         haptic(12);
@@ -578,11 +581,20 @@ export function publishSheet(doc, ctx, { onDone } = {}) {
 }
 
 // ---------------- Профили ----------------
-function profileHeader(user, stats, action) {
+/** Уровень и звание из «Пути читателя» (у своего профиля — кнопка во вкладку «Путь») */
+function journeyChip(jr, onClick) {
+  if (!jr?.level) return null;
+  const ti = TITLES.find((x) => x.id === jr.title) || TITLES[0];
+  return h(onClick ? 'button' : 'span', { class: 'jr-chip', onClick },
+    h('span', { 'aria-hidden': 'true', text: ti.icon }), t('jProfileLevel', { n: nf(jr.level), t: t('ti_' + ti.id) }));
+}
+
+function profileHeader(user, stats, action, jr = null, onJourney = null) {
   return h('section', { class: 'profile-head' },
     avatarEl(user, 84),
     nameEl(user, 'h2'),
     h('p', { class: 'muted', text: '@' + user.handle }),
+    journeyChip(jr, onJourney),
     user.bio ? h('p', { class: 'profile-bio', text: user.bio }) : null,
     stats ? h('div', { class: 'profile-stats' },
       [['books', stats.books], ['followersN', stats.followers || 0], ['likesN', stats.likes], ['downloadsN', stats.downloads]].map(([k, n]) => h('span', {}, h('strong', { text: nf(n) }), h('small', { text: t(k) })))) : null,
@@ -627,7 +639,8 @@ export function renderUser(root, ctx, handle) {
       fill(main, 
         profileHeader(d.user, d.stats, h('div', { class: 'row center-row' },
           d.own ? h('button', { class: 'btn small', onClick: () => editProfileSheet(cachedMe() || d.user, () => ctx.go('#/u/' + (cachedMe()?.handle || handle))) }, icon('pen', 16), t('editProfile')) : followBtn,
-          d.canModerate && d.user.id && !d.own ? h('button', { class: 'btn small', onClick: () => openAdmin((m) => m.userCard(d.user.id, ctx)) }, icon('shield', 16), t('modPanel')) : null)),
+          d.canModerate && d.user.id && !d.own ? h('button', { class: 'btn small', onClick: () => openAdmin((m) => m.userCard(d.user.id, ctx)) }, icon('shield', 16), t('modPanel')) : null),
+          d.journey || null),
         booksList(d.books, ctx, t('booksTitle')) || h('p', { class: 'muted center', text: t('noBooksYet') }));
       stagger(main.querySelectorAll('.profile-head > *, .pcard'), 12);
     } catch (e) { if (alive) fill(main, stateEl(e, load)); }
@@ -665,7 +678,8 @@ export function renderMe(root, ctx, { animate = false } = {}) {
     fill(main, 
       profileHeader(me, null, h('div', { class: 'row center-row' },
         h('button', { class: 'btn small', onClick: () => editProfileSheet(me, () => paint()) }, icon('pen', 16), t('editProfile')),
-        h('button', { class: 'btn small', onClick: () => ctx.go('#/u/' + me.handle) }, icon('eye', 16), t('publicPage')))),
+        h('button', { class: 'btn small', onClick: () => ctx.go('#/u/' + me.handle) }, icon('eye', 16), t('publicPage'))),
+        { level: journey().level, title: shownTitle() }, () => ctx.go('#/journey')),
       me.banned ? h('section', { class: 'banned-card', role: 'alert' }, h('strong', {}, icon('ban', 18), t('bannedTitle')),
         h('p', { text: until ? t('bannedText', { d: until }) : t('bannedTextForever') }),
         me.banReason ? h('p', { text: t('banReason', { r: me.banReason }) }) : null,

@@ -1,7 +1,8 @@
 // Экран статистики и карточка цели дня в библиотеке
 import { h, icon, sheet, haptic, toast, leaveSheetRoute } from './ui.js';
 import { t, nf, pl, fmtDuration, lang } from './i18n.js';
-import { stats, today, streak, totals, lastDays, setGoal, BADGES, lastTest, onStats } from './stats.js';
+import { stats, today, streak, totals, lastDays, setGoal, lastTest, onStats } from './stats.js';
+import { ACHIEVEMENTS } from './journey-rules.js';
 import { statsCard, prepare, shareFile } from './share.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -98,13 +99,12 @@ export function statsSheet(ctx) {
       ['🔥', `${nf(s.best)} ${pl(s.best, 'days')}`, t('bestStreak', { n: '', d: '' }).replace(/[:\s]+$/, '')],
     ].map(([ic, big, small]) => h('div', { class: 'stat-tile' }, h('span', { class: 'stat-ic', text: ic }), h('strong', { text: big }), h('small', { text: small })));
 
-    // Достижения
-    const badges = h('div', { class: 'badges' }, BADGES.map((b) => {
-      const got = !!stats.unlocked[b.id];
-      return h('button', { class: 'badge-tile' + (got ? ' got' : ''), onClick: () => toast(`${b.icon} ${t('b_' + b.id)} — ${t('bd_' + b.id)}${got ? '' : ' · ' + t('locked')}`) },
-        h('span', { class: 'badge-ic', text: b.icon }), h('small', { text: t('b_' + b.id) }));
-    }));
-    const unlockedCount = BADGES.filter((b) => stats.unlocked[b.id]).length;
+    // Достижения живут во вкладке «Путь» — здесь только ссылка туда с последними полученными
+    const got = ACHIEVEMENTS.filter((a) => stats.unlocked[a.id]).sort((a, b) => stats.unlocked[b.id] - stats.unlocked[a.id]);
+    const achRow = h('button', { class: 'group-row ach-row', onClick: () => { s0.close(); setTimeout(() => ctx.go('#/journey'), 220); } },
+      h('span', { class: 'ach-row-ic', 'aria-hidden': 'true', text: got.slice(0, 3).map((a) => a.icon).join(' ') || '🏅' }),
+      h('span', {}, h('strong', { text: t('achievements') }), h('small', { class: 'block muted', text: t('jAchCount', { a: nf(got.length), b: nf(ACHIEVEMENTS.length) }) + ' · ' + t('journey') })),
+      h('span', { class: 'chev', text: '›' }));
 
     // Тест скорости
     const lt = lastTest();
@@ -126,7 +126,7 @@ export function statsSheet(ctx) {
       h('section', { class: 'ap-group' }, h('h4', { class: 'ap-title', text: t('last5w') }), cal),
       h('section', { class: 'ap-group' }, h('div', { class: 'stat-tiles' }, tiles)),
       test,
-      h('section', { class: 'ap-group' }, h('h4', { class: 'ap-title', text: `${t('achievements')} · ${unlockedCount}/${BADGES.length}` }), badges),
+      h('section', { class: 'group' }, achRow),
       shareBtn,
       h('p', { class: 'muted small center', text: tot.ms < 60000 ? t('noReadingYet') : t('statsPrivacy') }));
   };

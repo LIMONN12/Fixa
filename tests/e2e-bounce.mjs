@@ -319,14 +319,14 @@ await step('Вкладки помнят место: портал открыва�
   await page.waitForSelector('.pcard:not(.skeleton)');
   await page.evaluate(() => window.scrollTo(0, 1400));
   await page.waitForTimeout(150);
-  await page.click('.tabbar .tab:nth-child(1)');
+  await page.click('.tabbar .library-tab');
   await page.waitForSelector('.library .lib-main');
   await page.waitForTimeout(200);
   assert((await pageState()).y === 0, 'библиотека открылась сверху, а не посередине');
   let asked = 0, skeletons = 0;
   const onReq = (r) => { if (r.url().includes('/api/books?')) asked++; };
   page.on('request', onReq);
-  await page.click('.tabbar .tab:nth-child(2)');
+  await page.click('.tabbar .portal-tab');
   await page.waitForSelector('.portal .pcard');
   skeletons = await page.locator('.pcard.skeleton').count();
   await page.waitForTimeout(300);

@@ -168,7 +168,7 @@ await step('Уведомления у автора: колокольчик, сп
   await closeSheets(page);
   await page.goto(url + '/#/portal');
   await page.locator('.bell .dot', { hasText: '2' }).waitFor();
-  assert(await page.locator('.tabbar .tab-dot').count() === 1, 'точка на вкладке профиля');
+  assert(await page.locator('.tabbar .me-tab .tab-dot').count() === 1, 'точка на вкладке профиля');
   await page.click('.bell');
   await page.waitForSelector('dialog .note');
   const notes = await page.locator('dialog .note').allTextContents();

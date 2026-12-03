@@ -8,7 +8,9 @@ import { getDoc, getContent, putDoc } from './db.js';
 import { openFlow } from './flow.js';
 import { appearanceSheet } from './appearance.js';
 import { createPager, controlAt } from './pager.js';
-import { startSession, bookFinished } from './stats.js';
+import { startSession } from './stats.js';
+import { recordCompletion, coverForward, freshWord, creditReading } from './journey.js';
+import { detectLang } from './journey-rules.js';
 import { searchBook, snippet, rangesIn, paraHas, cleanPara, MAX_HITS } from './booksearch.js';
 
 /**
@@ -107,10 +109,15 @@ export async function renderReader(root, id, ctx) {
   // Язык текста нужен браузеру для правильных переносов слов
   const sample = chapters.slice(0, 3).flatMap((c) => c.paras.slice(0, 20)).join(' ').slice(0, 4000);
   const docLang = /[іїєґ]/i.test(sample) ? 'uk' : /[а-яё]/i.test(sample) ? 'ru' : /[a-z]/i.test(sample) ? 'en' : '';
+  // Язык книги для «Пути читателя» (если в файле не был указан)
+  if (!doc.lang) doc.lang = detectLang(sample);
   const renderPara = (text) => bionicFragment(text, settings.fixation, settings.bionic);
   let pos = { ch: Math.min(doc.pos?.ch || 0, chapters.length - 1), p: doc.pos?.p || 0 };
 
-  const save = debounce(() => putDoc(doc), 500);
+  // Отложенное сохранение; после выхода из книги — только итоговое (flush), иначе устаревшая копия
+  // книги может записаться поверх изменений из библиотеки (например, удаления в корзину)
+  let saveT = 0, closed = false;
+  const save = () => { if (closed) return; clearTimeout(saveT); saveT = setTimeout(() => { saveT = 0; putDoc(doc); }, 500); };
   // Мгновенная копия места в localStorage (не чаще 4 раз в секунду) и сохранение при сворачивании
   let mirrorT = 0;
   const mirrorSoon = () => { if (!mirrorT) mirrorT = setTimeout(() => { mirrorT = 0; mirrorPos(doc); }, 250); };
@@ -126,13 +133,16 @@ export async function renderReader(root, id, ctx) {
   // Учёт чтения: время + прочитанные слова (по продвижению вперёд, без скачков по оглавлению).
   // Во время автопрокрутки человек не касается экрана, но читает — время идёт.
   // Быстрее ~900 слов в минуту (или вдвое быстрее своей скорости из настроек) люди не читают, а пролистывают
-  const session = startSession({ always: () => !!layout?.autoscroll?.running, maxWpm: () => Math.max(900, (settings.wpm || 250) * 2) });
+  // Засчитанные время и новые слова записываются и в саму книгу — для опыта за неё в «Пути читателя»
+  const credit = (c) => { creditReading(doc, c); save(); };
+  const session = startSession({ always: () => !!layout?.autoscroll?.running, maxWpm: () => Math.max(900, (settings.wpm || 250) * 2), onCount: credit });
   let lastProgress = null;
   let skipDelta = false;
   function countProgress() {
     if (lastProgress !== null && !skipDelta) {
       const words = (doc.progress - lastProgress) * doc.wordCount;
-      if (words > 0 && words < 2500) session.words(words);
+      // Сколько из пролистанного — впервые: перечитанное опыта не даёт
+      if (words > 0 && words < 2500) session.words(words, coverForward(doc, lastProgress, doc.progress));
     }
     skipDelta = false;
     lastProgress = doc.progress;
@@ -158,13 +168,17 @@ export async function renderReader(root, id, ctx) {
   }
 
   let didFinish = !!doc.finishedAt;
-  function finished() {
+  async function finished() {
     if (didFinish) return;
     didFinish = true;
     doc.finishedAt = Date.now();
     putDoc(doc);
-    bookFinished(doc);
-    ctx.supportReminder?.('finish');
+    // «Книга прочитана»: опыт, уровень, новые достижения, оценка и жанр
+    let res = null;
+    try { res = await recordCompletion(doc); } catch (e) { console.warn(e); }
+    const remind = () => ctx.supportReminder?.('finish');
+    if (!res || !view.isConnected) { remind(); return; }
+    import('./journey-ui.js').then((m) => m.completionSheet(res, ctx, remind)).catch(remind);
   }
 
   const toggleChrome = () => view.classList.toggle('immersive');
@@ -285,13 +299,15 @@ export async function renderReader(root, id, ctx) {
       }
       if (words.length > 300000) break;
     }
+    // Слова во Flow — тоже чтение книги: новые дают опыт, перечитанные нет
+    const startW = Math.round(doc.progress * doc.wordCount);
     flowCtl = openFlow(words, (i) => {
       flowCtl = null;
       const code = map[Math.min(i, map.length - 1)];
       skipDelta = true; // слова из Flow уже посчитаны там
       session.pause(false);
       if (code !== undefined) layout.jumpTo(Math.floor(code / 1e6), code % 1e6);
-    }, { ends }) || null;
+    }, { ends, fresh: (i) => freshWord(doc, startW + i), onCount: credit }) || null;
     if (!flowCtl) session.pause(false);
   }
 
@@ -487,7 +503,9 @@ export async function renderReader(root, id, ctx) {
   return () => {
     // Ушли из книги (жест «назад», ссылка) при открытом Flow — закрываем его и сохраняем место
     if (flowCtl) { try { flowCtl.close(); } catch {} }
-    session.stop();
+    closed = true;
+    session.stop(); // досчитает последние секунды в книгу — их запишет flush() ниже
+    clearTimeout(saveT);
     clearInterval(wakeTimer); clearTimeout(backTimer);
     document.removeEventListener('visibilitychange', syncWake);
     screenLock?.release().catch(() => {}); screenLock = null;

@@ -9,7 +9,8 @@ export const REPORTS_TO_HIDE = 3;         // столько разных жал�
 export const MAX_COVER_S = 64 * 1024;   // обложка для списков
 export const MAX_COVER_L = 256 * 1024;  // обложка для страницы книги
 export const REASONS = ['copyright', 'illegal', 'spam', 'other'];
-export const GENRES = ['fiction', 'classics', 'fantasy', 'scifi', 'detective', 'romance', 'adventure', 'nonfiction', 'science', 'history', 'psychology', 'business', 'education', 'kids', 'poetry', 'other'];
+// Жанры — общие с приложением и «Путём читателя»
+export { GENRES } from '../public/js/journey-rules.js';
 export const RESERVED = new Set(['admin', 'administrator', 'api', 'fixa', 'support', 'help', 'me', 'portal', 'root', 'system', 'moderator', 'mod', 'official', 'settings', 'null', 'undefined']);
 export const AVATARS = ['📚', '📖', '🦉', '🦊', '🐱', '🐶', '🐼', '🦄', '🐧', '🐢', '🦋', '🐝', '🌙', '☀️', '🌿', '🌸', '🍀', '🌊', '🔥', '⚡', '🚀', '🎧', '☕', '🍵', '🎨', '🧠', '💡', '🎯', '🏔️', '👾'];
 
@@ -190,7 +191,7 @@ export function deleteUserStmts(db, id) {
     q(`DELETE FROM comment_reports WHERE comment_id IN (SELECT id FROM comments WHERE user_id = ?1 OR book_id IN (${mine}))`),
     ...BOOK_TABLES.map((tbl) => q(`DELETE FROM ${tbl} WHERE book_id IN (${mine})`)),
     q('DELETE FROM books WHERE owner = ?1'),
-    ...['likes', 'library', 'progress', 'credentials', 'sessions', 'user_stats', 'comments', 'notes'].map((tbl) => q(`DELETE FROM ${tbl} WHERE user_id = ?1`)),
+    ...['likes', 'library', 'progress', 'credentials', 'sessions', 'user_stats', 'comments', 'notes', 'reads', 'journey'].map((tbl) => q(`DELETE FROM ${tbl} WHERE user_id = ?1`)),
     q('DELETE FROM follows WHERE user_id = ?1 OR target = ?1'),
     q('DELETE FROM notes WHERE actor = ?1'),
     q('DELETE FROM users WHERE id = ?1'),

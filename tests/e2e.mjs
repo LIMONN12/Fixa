@@ -670,17 +670,14 @@ await step('Экран статистики: неделя, календарь, �
   assert(await sp.locator('.week-col.today .week-bar.met').count() === 1, 'сегодня цель отмечена');
   assert(await sp.locator('.cal-cell').count() === 35, 'календарь 5 недель');
   assert(await sp.locator('.cal-cell.now.l4').count() === 1, 'сегодня в календаре');
-  const got = await sp.locator('.badge-tile.got').count();
-  assert(got >= 3, 'достижений: ' + got);
+  // Достижения теперь во вкладке «Путь»; в статистике — строка со счётом
+  const achTxt = await sp.textContent('dialog .ach-row');
+  const got = Number(/(\d+) из 30/.exec(achTxt)?.[1] || 0);
+  assert(got >= 3, 'достижений: ' + achTxt);
   // Высота столбца сегодняшнего дня больше нуля и меньше графика
   const hBar = await sp.locator('.week-col.today .week-bar').evaluate((el) => el.getBoundingClientRect().height);
   assert(hBar > 20 && hBar <= 112, 'столбец: ' + hBar);
   await sp.screenshot({ path: SHOTS + '20-stats.png' });
-  // Тап по достижению — подсказка видна поверх листа (внутри верхнего слоя)
-  await sp.locator('.badge-tile').nth(5).click();
-  await sp.waitForTimeout(350);
-  const tip = await sp.evaluate(() => { const el = document.querySelector('dialog[open] .toast.show'); return el && el.textContent; });
-  assert(tip && tip.includes('Дочитать 5 книг'), 'подсказка достижения не видна: ' + tip);
   await sp.locator('.goal-seg button', { hasText: '30' }).click();
   await sp.waitForTimeout(200);
   assert((await sp.textContent('.stats-ring-center small')).includes('30'), 'цель 30');
@@ -758,8 +755,15 @@ await step('После теста: карточка в статистике, б�
   await sp.waitForSelector('dialog .stats');
   const card = await sp.textContent('.test-card');
   assert(card.includes('Пройти ещё раз') && /сл\/мин/.test(card), 'карточка теста: ' + card);
+  // Достижение — во вкладке «Путь»; тап открывает его описание
+  await sp.click('dialog .ach-row');
+  await sp.waitForSelector('.jr-hero');
   const badgeOn = await sp.locator('.badge-tile.got', { hasText: 'Испытатель' }).count();
   assert(badgeOn === 1, 'бейдж «Испытатель»');
+  await sp.locator('.badge-tile', { hasText: 'Книжный червь' }).click();
+  await sp.waitForSelector('dialog .jr-ach-sheet');
+  assert((await sp.textContent('dialog .jr-ach-sheet')).includes('Дочитать 5 книг'), 'описание достижения');
+  await sp.keyboard.press('Escape');
   const csp = await sp.evaluate(() => window.__csp);
   assert(csp.length === 0, 'CSP: ' + csp.join('; '));
 });

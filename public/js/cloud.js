@@ -6,6 +6,8 @@ import { settings } from './settings.js';
 import { stats, mergeStats } from './stats.js';
 import { sanitizeBook } from './importers/index.js';
 import { b64uJson } from './bytes.js';
+import { assumeRead, syncJourney } from './journey.js';
+import { GENRES } from './journey-rules.js';
 
 export const cloudState = { running: false, last: 0, error: null, done: 0, total: 0, missing: [] };
 const listeners = new Set();
@@ -196,6 +198,7 @@ export async function syncNow({ upload = settings.cloudSync } = {}) {
     }
     await pushProgress(docs);
     await syncStats().catch(() => {});
+    await syncJourney().catch(() => {});
     const lib = await api('/api/me/library');
     docs = (await listDocs()).filter((d) => !d.deletedAt);
     const byCloud = new Map(docs.filter((d) => d.cloudId).map((d) => [d.cloudId, d]));
@@ -203,6 +206,7 @@ export async function syncNow({ upload = settings.cloudSync } = {}) {
       const d = byCloud.get(b.id);
       const p = b.progress;
       if (d && p && p.pos && p.updated > (d.posAt || 0)) {
+        assumeRead(d, d.progress || 0, p.pct || 0); // прочитанное на другом устройстве — тоже прочитано
         d.pos = { ch: p.pos.ch | 0, p: p.pos.p | 0 };
         d.progress = p.pct;
         d.posAt = d.syncedPosAt = p.updated;
@@ -244,8 +248,10 @@ export async function restoreMissing(saveBook, onProgress) {
   for (const b of list) {
     try {
       const book = await fetchBook(b.id, b.size, undefined, b.cover);
-      const doc = await saveBook(book, false, { cloudId: b.id, cloudOwn: b.owner?.handle === cachedMe()?.handle, source: 'cloud' });
+      const extra = { ...(GENRES.includes(b.genre) ? { genre: b.genre } : {}), ...(/^[a-z]{2}$/.test(b.lang || '') ? { lang: b.lang } : {}) };
+      const doc = await saveBook(book, false, { cloudId: b.id, cloudOwn: b.owner?.handle === cachedMe()?.handle, source: 'cloud', ...extra });
       if (doc && b.progress?.pos) {
+        assumeRead(doc, 0, b.progress.pct || 0);
         doc.pos = b.progress.pos; doc.progress = b.progress.pct; doc.posAt = doc.syncedPosAt = b.progress.updated;
         await putDoc(doc);
       }

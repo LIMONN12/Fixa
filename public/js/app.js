@@ -21,6 +21,8 @@ import { renderReader } from './reader.js';
 import { initBounce } from './bounce.js';
 import { supportSheet, supportBanner, maybeRemind, countOpen, openPatreon } from './support.js';
 import { importFile, ImportError, ACCEPT, MAX_FILE_MB, textToBook, htmlToBook, sanitizeBook } from './importers/index.js';
+import { initJourney, onJourney, state as journeyState } from './journey.js';
+import { detectLang, TITLES } from './journey-rules.js';
 
 const root = document.getElementById('app');
 let cleanup = () => {};
@@ -43,6 +45,14 @@ onStats((type, payload) => {
   }
   if (type === 'badge') badgeToast(payload);
 });
+// Новый уровень (не на экране «Книга прочитана» — там он показан крупно)
+onJourney((type, p) => {
+  if (type === 'level') {
+    const title = TITLES.find((x) => x.id === p.title);
+    badgeToast({ icon: title?.icon || '⭐', label: t('jLevelToast'), name: p.newTitle ? `${t('jLevel', { n: p.level })} · ${t('ti_' + p.title)}` : t('jLevel', { n: p.level }) });
+  }
+  if (type === 'visited') document.querySelector('.tab.journey-tab .tab-dot')?.remove();
+});
 
 // ---------------- Оформление ----------------
 onSettings(applyLook);
@@ -53,12 +63,16 @@ function makeDoc(book) {
   const id = crypto.randomUUID();
   let words = 0;
   for (const c of book.chapters) for (const p of c.paras) words += countWords(p);
+  const sample = book.chapters.slice(0, 3).flatMap((c) => c.paras.slice(0, 20)).join(' ').slice(0, 6000);
   return {
     doc: {
       id, title: book.title || t('untitled'), author: book.author || '', source: book.source || 'paste',
       createdAt: Date.now(), lastOpenedAt: null, wordCount: words, chapterCount: book.chapters.length,
       pos: { ch: 0, p: 0 }, progress: 0, favorite: false, sample: !!book.sample,
       preview: (book.chapters[0]?.paras.slice(0, 2).join(' ') || '').slice(0, 180),
+      // Для «Пути читателя»: жанр, серия и год — из файла, если там были; язык — из файла или по тексту
+      genre: book.genre || '', series: book.series || '', seriesNo: book.seriesNo || 0, year: book.year || 0,
+      lang: book.lang || detectLang(sample),
     },
     content: { chapters: book.chapters },
   };
@@ -184,7 +198,7 @@ function docActions(d) {
       await putDoc(d);
       s.close();
       route({ silent: true });
-      toastAction(t('movedToTrash'), t('undo'), async () => { delete d.deletedAt; await putDoc(d); route({ silent: true }); });
+      toastAction(t('movedToTrash'), t('undo'), async () => { delete d.deletedAt; d.restoredAt = Date.now(); await putDoc(d); route({ silent: true }); });
     } }, icon('trash'), t('delete'))));
 }
 
@@ -204,12 +218,15 @@ function hello() {
 // ---------------- Нижняя панель вкладок ----------------
 function tabBar(active) {
   const me = cachedMe();
+  // Точка: непрочитанные уведомления в профиле или ещё не открытый «Путь»
+  const dot = (key) => (key === 'me' && me?.unread) || (key === 'journey' && !journeyState.visited);
   const tab = (key, hash, ic, label) => h('button', {
-    class: 'tab' + (active === key ? ' on' : ''), 'aria-current': active === key ? 'page' : null,
+    class: 'tab ' + key + '-tab' + (active === key ? ' on' : ''), 'aria-current': active === key ? 'page' : null,
     onClick: () => { if (view.key === key) window.scrollTo({ top: 0, behavior: 'smooth' }); else ctx.go(hash); },
-  }, key === 'me' && me ? avatarEl(me, 24) : icon(ic, 23), h('span', { text: label }), key === 'me' && me?.unread ? h('i', { class: 'tab-dot', 'aria-hidden': 'true' }) : null);
+  }, key === 'me' && me ? avatarEl(me, 24) : icon(ic, 23), h('span', { text: label }), dot(key) ? h('i', { class: 'tab-dot', 'aria-hidden': 'true' }) : null);
   return h('nav', { class: 'tabbar', 'aria-label': t('navigation') },
-    tab('library', '#/', 'book', t('library')), tab('portal', '#/portal', 'globe', t('portal')), tab('me', '#/me', 'user', t('profile')));
+    tab('library', '#/', 'book', t('library')), tab('journey', '#/journey', 'compass', t('journey')),
+    tab('portal', '#/portal', 'globe', t('portal')), tab('me', '#/me', 'user', t('profile')));
 }
 
 function installCta() {
@@ -440,6 +457,7 @@ function parseHash(hash) {
   const u = /^#\/u\/([A-Za-z0-9_]{3,20})$/.exec(hash);
   if (u) return { key: 'user:' + u[1].toLowerCase(), handle: u[1] };
   if (hash === '#/me') return { key: 'me' };
+  if (hash === '#/journey') return { key: 'journey' };
   if (hash === '#/admin' || hash.startsWith('#/admin/')) return { key: 'admin', sub: hash.slice(8) };
   return { key: 'library', sub: hash.replace(/^#\/?/, '') };
 }
@@ -493,6 +511,10 @@ async function route(opts = {}) {
       cleanup = r.cleanup; view.onSub = r.onSub;
     } else if (p.key === 'me') {
       cleanup = renderMe(root, ctx, { animate: opts.animate }).cleanup;
+    } else if (p.key === 'journey') {
+      const m = await import('./journey-ui.js');
+      if (lastKey !== 'journey') return; // пока модуль грузился, ушли на другой экран
+      cleanup = m.renderJourney(root, ctx, { animate: opts.animate }).cleanup;
     } else if (p.key === 'admin') {
       // Панель модератора — отдельный модуль, грузится только у команды; сервер всё равно проверяет права
       if (!cachedMe()?.isAdmin) { history.replaceState(null, '', '#/me'); return route(opts); }
@@ -542,7 +564,7 @@ function bookTransition(id, opening) {
   vt.finished.finally(() => { named?.style.removeProperty('view-transition-name'); delete document.documentElement.dataset.vt; });
 }
 
-const TABS = ['library', 'portal', 'me'];
+const TABS = ['library', 'journey', 'portal', 'me'];
 function onHashChange() {
   // Лист открыт переходом внутри приложения — пометим запись истории, чтобы закрытие вернуло шаг назад
   if (/^#\/(settings|stats)$|^#\/portal\/b\//.test(location.hash) && !history.state) history.replaceState({ fxSheet: location.hash }, '');
@@ -613,6 +635,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   if (bookLink) history.replaceState(null, '', '/#/portal/b/' + bookLink[1]);
   await seedSample();
   purgeTrash().catch(() => {});
+  // «Путь читателя»: прочтения и опыт (в первый раз — перенос уже прочитанного)
+  await initJourney().catch((e) => console.warn(e));
   // Приложение закрыли посреди книги — открываем её снова на том же месте
   const q = new URLSearchParams(location.search);
   const sharing = q.has('text') || q.has('url') || q.has('title');

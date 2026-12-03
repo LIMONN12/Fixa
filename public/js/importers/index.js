@@ -118,6 +118,11 @@ function sanitizeBook(b) {
     author: clip(b.author, 200),
     source: b.source,
     cover: b.cover || null,
+    genre: typeof b.genre === 'string' ? clip(b.genre, 20) : '',
+    series: clip(b.series, 200),
+    seriesNo: Number.isFinite(b.seriesNo) && b.seriesNo > 0 && b.seriesNo < 10000 ? b.seriesNo : 0,
+    year: Number.isInteger(b.year) && b.year > 0 && b.year <= 2100 ? b.year : 0,
+    lang: typeof b.lang === 'string' && /^[a-z]{2}$/.test(b.lang) ? b.lang : '',
     chapters: b.chapters.slice(0, 5000).map((c) => ({
       title: clip(c.title, 160),
       paras: c.paras.map((p) => clip(p, 20000)).filter(Boolean),

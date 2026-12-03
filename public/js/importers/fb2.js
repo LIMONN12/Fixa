@@ -1,5 +1,6 @@
 import { openZip, decodeText, ZipError } from './zip.js';
 import { parseXml, byLocal, allByLocal } from './extract.js';
+import { fb2Genre, yearOf, langOf, seriesNo } from './meta.js';
 
 const PARA_TAGS = new Set(['p', 'v', 'subtitle', 'text-author']);
 const norm = (s) => s.replace(/[\s ]+/g, ' ').trim();
@@ -59,7 +60,22 @@ export function parseFb2(bytes, fallbackTitle) {
     walk(body);
   }
 
-  return { title, author: authors.slice(0, 3).join(', '), chapters: chapters.filter((c) => c.paras.length), cover: readCover(doc, ti) };
+  return { title, author: authors.slice(0, 3).join(', '), chapters: chapters.filter((c) => c.paras.length), cover: readCover(doc, ti), ...readMeta(ti) };
+}
+
+/** Жанр, серия, год написания и язык из <title-info> (год издания из <publish-info> — не то: нужен год самой книги) */
+function readMeta(ti) {
+  if (!ti) return {};
+  const direct = (name) => [...ti.children].filter((c) => c.localName === name);
+  const seq = direct('sequence')[0];
+  const date = direct('date')[0];
+  return {
+    genre: fb2Genre(direct('genre').map((g) => g.textContent)),
+    series: norm(seq?.getAttribute('name') || '').slice(0, 200),
+    seriesNo: seriesNo(seq?.getAttribute('number')),
+    year: yearOf(date?.getAttribute('value') || date?.textContent),
+    lang: langOf(direct('lang')[0]?.textContent),
+  };
 }
 
 /** Обложка FB2: <coverpage><image l:href="#id"/> → <binary id="id"> в base64 */

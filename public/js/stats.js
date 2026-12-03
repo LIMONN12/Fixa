@@ -40,17 +40,22 @@ export function today() {
   return stats.days[dayKey()] || { ms: 0, words: 0, pages: 0, flow: 0 };
 }
 
-/** Добавить прочитанное к сегодняшнему дню */
-export function addReading({ ms = 0, words = 0, pages = 0, flow = 0 } = {}) {
+/**
+ * Добавить прочитанное к сегодняшнему дню. xw — сколько из этих слов прочитано впервые
+ * (перечитанное не в счёт): по ним начисляется опыт «Пути читателя».
+ */
+export function addReading({ ms = 0, words = 0, pages = 0, flow = 0, xw = 0 } = {}) {
   if (!(ms > 0 || words > 0 || pages > 0)) return;
   const k = dayKey();
-  const d = stats.days[k] || (stats.days[k] = { ms: 0, words: 0, pages: 0, flow: 0 });
+  const d = stats.days[k] || (stats.days[k] = { ms: 0, words: 0, pages: 0, flow: 0, xw: 0 });
   d.ms += Math.max(0, Math.round(ms));
   d.words += Math.max(0, Math.round(words));
   d.pages += Math.max(0, pages);
   d.flow += Math.max(0, Math.round(flow));
+  // Дробные слова копим точно — округляем при показе
+  d.xw = Math.round(((d.xw || 0) + Math.max(0, xw)) * 100) / 100;
   const hour = new Date().getHours();
-  if (ms > 0 && hour >= 0 && hour < 4) stats.flags.nightOwl = true;
+  if (ms > 0 && hour >= 0 && hour < 4) { stats.flags.nightOwl = true; d.night = 1; }
   if (ms > 0 && hour >= 5 && hour < 7) stats.flags.earlyBird = true;
   if (!d.met && d.ms >= goalMs()) {
     d.met = true;
@@ -127,6 +132,8 @@ export function syncLibrary(docs) {
   if (done > stats.booksFinished) { stats.booksFinished = done; changed = true; }
   const size = docs.filter((d) => !d.sample).length;
   if (size !== stats.librarySize) { stats.librarySize = size; changed = true; }
+  // Самая большая библиотека за всё время — чтобы «Коллекционер» не пропадал после уборки
+  if (size > (stats.libraryMax || 0)) { stats.libraryMax = size; changed = true; }
   if (changed) { checkBadges(); save(); }
 }
 
@@ -145,32 +152,16 @@ export function recordTest(result) {
 export const lastTest = () => stats.tests[stats.tests.length - 1] || null;
 
 // ---------------- Достижения ----------------
-export const BADGES = [
-  { id: 'goal_first', icon: '🎯', ok: () => Object.values(stats.days).some((d) => d.met) },
-  { id: 'streak_3', icon: '🔥', ok: () => streak().best >= 3 },
-  { id: 'streak_7', icon: '⚡', ok: () => streak().best >= 7 },
-  { id: 'streak_30', icon: '🏆', ok: () => streak().best >= 30 },
-  { id: 'first_book', icon: '📗', ok: () => stats.booksFinished >= 1 },
-  { id: 'books_5', icon: '📚', ok: () => stats.booksFinished >= 5 },
-  { id: 'books_20', icon: '🏛️', ok: () => stats.booksFinished >= 20 },
-  { id: 'words_10k', icon: '📖', ok: () => totals().words >= 10000 },
-  { id: 'words_100k', icon: '🚀', ok: () => totals().words >= 100000 },
-  { id: 'marathon', icon: '⏱️', ok: () => Object.values(stats.days).some((d) => d.ms >= 3600e3) },
-  { id: 'flow_500', icon: '💨', ok: () => stats.flowBest >= 500 },
-  { id: 'speed_test', icon: '🧪', ok: () => stats.tests.length > 0 },
-  { id: 'night_owl', icon: '🦉', ok: () => !!stats.flags.nightOwl },
-  { id: 'early_bird', icon: '🌅', ok: () => !!stats.flags.earlyBird },
-  { id: 'collector', icon: '🗂️', ok: () => stats.librarySize >= 10 },
-];
+// Сами достижения и их условия — в «Пути читателя» (journey-rules.js): там же учитываются прочтения.
+// Статистика только сообщает, что что-то поменялось, а journey.js проверяет и отмечает полученное.
+let badgeCheck = null;
+export function setBadgeCheck(fn) { badgeCheck = fn; }
+function checkBadges() { try { badgeCheck?.(); } catch (e) { console.warn(e); } }
 
-function checkBadges() {
-  for (const b of BADGES) {
-    if (stats.unlocked[b.id]) continue;
-    let ok = false;
-    try { ok = b.ok(); } catch {}
-    if (ok) { stats.unlocked[b.id] = Date.now(); emit('badge', b); }
-  }
-}
+/** Показать всплывающее «Новое достижение» ({ id, icon }) */
+export const announce = (badge) => emit('badge', badge);
+/** Сохранить сразу (например, после отметки нового достижения) */
+export const saveStats = () => save(true);
 
 // ---------------- Учёт времени чтения ----------------
 // Слова засчитываются не быстрее, чем их можно прочитать. «Копилка» пополняется по времени чтения со скоростью
@@ -184,10 +175,10 @@ const MIN_PAGE_MS = 2500;
  * Сессия чтения: считает время, только пока экран открыт и человек недавно что-то делал
  * (листал, касался экрана). Возвращает { activity, words(n), page(dir), stop() }.
  */
-export function startSession({ always = () => false, maxWpm = () => 900 } = {}) {
+export function startSession({ always = () => false, maxWpm = () => 900, onCount = null } = {}) {
   let last = performance.now();
   let lastActive = Date.now();
-  let pendingWords = 0, pendingPages = 0;
+  let pendingWords = 0, pendingFresh = 0, pendingPages = 0;
   let paused = false;
   let bank = 0;
   let pageAt = performance.now();
@@ -199,8 +190,12 @@ export function startSession({ always = () => false, maxWpm = () => 900 } = {}) 
     if (active) bank = Math.min(WORD_BANK, bank + (dt * Math.max(300, maxWpm())) / 60000);
     const words = Math.min(pendingWords, bank);
     bank -= words;
-    addReading({ ms: active ? dt : 0, words, pages: pendingPages });
-    pendingWords = 0; pendingPages = 0;
+    // Из засчитанных слов «новые» — в той же доле, что и среди всех пролистанных
+    const xw = pendingWords > 0 ? pendingFresh * (words / pendingWords) : 0;
+    const ms = active ? dt : 0;
+    addReading({ ms, words, xw, pages: pendingPages });
+    if (ms > 0 || words > 0) { try { onCount?.({ ms, words, xw }); } catch (e) { console.warn(e); } }
+    pendingWords = 0; pendingFresh = 0; pendingPages = 0;
   };
   const timer = setInterval(tick, 5000);
   const activity = () => { lastActive = Date.now(); };
@@ -212,7 +207,8 @@ export function startSession({ always = () => false, maxWpm = () => 900 } = {}) 
   document.addEventListener('wheel', activity, { capture: true, passive: true });
   return {
     activity,
-    words(n) { if (n > 0) { pendingWords += n; activity(); } },
+    /** n слов пролистано вперёд, из них fresh — впервые */
+    words(n, fresh = 0) { if (n > 0) { pendingWords += n; pendingFresh += Math.min(n, Math.max(0, fresh)); activity(); } },
     page(dir = 1) {
       const now = performance.now();
       if (dir > 0 && now - pageAt >= MIN_PAGE_MS) pendingPages++;
@@ -239,12 +235,15 @@ export function mergeStats(o) {
   for (const [k, d] of Object.entries(o.days)) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !d || typeof d.ms !== 'number') continue;
     const cur = stats.days[k];
-    if (!cur || cur.ms < d.ms) stats.days[k] = { ms: n(d.ms), words: n(d.words), pages: n(d.pages), flow: n(d.flow), ...(d.met ? { met: true } : {}) };
+    if (!cur || cur.ms < d.ms) {
+      stats.days[k] = { ms: n(d.ms), words: n(d.words), pages: n(d.pages), flow: n(d.flow), ...('xw' in d ? { xw: n(d.xw) } : {}), ...(d.met ? { met: true } : {}), ...(d.night || cur?.night ? { night: 1 } : {}) };
+    } else if (d.night && !cur.night) cur.night = 1;
   }
   for (const [k, v] of Object.entries(o.unlocked || {})) if (!stats.unlocked[k] && typeof v === 'number') stats.unlocked[k] = v;
   stats.booksFinished = Math.max(stats.booksFinished, n(o.booksFinished));
   stats.bestStreak = Math.max(stats.bestStreak || 0, n(o.bestStreak));
   stats.flowBest = Math.max(stats.flowBest || 0, n(o.flowBest));
+  stats.libraryMax = Math.max(stats.libraryMax || 0, n(o.libraryMax));
   if (Array.isArray(o.tests)) {
     const seen = new Set(stats.tests.map((x) => x.at));
     const extra = o.tests.filter((x) => x && typeof x.normal === 'number' && typeof x.at === 'number' && !seen.has(x.at));

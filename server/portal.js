@@ -8,6 +8,7 @@ import {
 export { HttpError, AVATARS };
 import { socialRoutes, unreadNotes } from './social.js';
 import { adminRoutes } from './admin.js';
+import { journeyRoutes, publicJourney } from './journey.js';
 
 
 // ---------------- Вход по passkey ----------------
@@ -160,7 +161,9 @@ async function getUser(c, handle) {
   const stats = rows.reduce((s, r) => ({ books: s.books + 1, likes: s.likes + r.likes, downloads: s.downloads + r.downloads }), { books: 0, likes: 0, downloads: 0 });
   stats.followers = u.followers || 0;
   const following = c.user && !own ? !!(await c.db.prepare('SELECT 1 FROM follows WHERE user_id = ?1 AND target = ?2').bind(c.user.id, u.id).first()) : false;
-  return out(c, { user: { ...pubUser(u), id: isStaff(c.user) ? u.id : undefined }, books: rows.map(bookOut), stats, own, following, canModerate: isStaff(c.user) || undefined });
+  // Уровень и звание «Пути читателя» (сами прочтения другим не показываются)
+  const journey = hidden ? null : await publicJourney(c, u.id);
+  return out(c, { user: { ...pubUser(u), id: isStaff(c.user) ? u.id : undefined }, books: rows.map(bookOut), stats, own, following, canModerate: isStaff(c.user) || undefined, journey });
 }
 
 // ---------------- Книги ----------------
@@ -590,6 +593,7 @@ const ROUTES = [
   ['POST', new RegExp(`^/api/books/${ID}/save$`), saveToLibrary],
   ['POST', /^\/api\/admin\/claim$/, adminClaim],
   ...socialRoutes,
+  ...journeyRoutes,
   ...adminRoutes,
 ];
 

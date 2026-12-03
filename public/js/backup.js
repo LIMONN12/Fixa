@@ -8,14 +8,17 @@ import { gunzipText, compressionSupported } from './cloud.js';
 import { b64uEnc, b64uDec } from './bytes.js';
 import { forgetCover, coverEl } from './covers.js';
 import { cachedMe } from './api.js';
+import { exportReads, importReads } from './journey.js';
 
 const TRASH_DAYS = 30;
-const DOC_FIELDS = ['id', 'title', 'author', 'source', 'createdAt', 'lastOpenedAt', 'wordCount', 'chapterCount', 'pos', 'progress', 'favorite', 'sample', 'preview', 'finishedAt', 'posAt', 'cloudId', 'cloudOwn', 'publishedAt'];
+const DOC_FIELDS = ['id', 'title', 'author', 'source', 'createdAt', 'lastOpenedAt', 'wordCount', 'chapterCount', 'pos', 'progress', 'favorite', 'sample', 'preview', 'finishedAt', 'posAt', 'cloudId', 'cloudOwn', 'publishedAt', 'genre', 'lang', 'series', 'seriesNo', 'year'];
 
 /** Файл с книгами, обложками, местами чтения, настройками и статистикой */
 export async function makeBackup(onProgress) {
   const docs = (await listDocs()).filter((d) => !d.deletedAt);
-  const parts = [`{"app":"fixa","v":1,"exportedAt":${Date.now()},"settings":${JSON.stringify(settings)},"stats":${JSON.stringify(stats)},"books":[`];
+  // «Путь читателя»: прочтения тоже в копии — без профиля это единственное место, где они хранятся вне устройства
+  const reads = await exportReads().catch(() => []);
+  const parts = [`{"app":"fixa","v":1,"exportedAt":${Date.now()},"settings":${JSON.stringify(settings)},"stats":${JSON.stringify(stats)},"reads":${JSON.stringify(reads)},"books":[`];
   let n = 0;
   for (const d of docs) {
     const content = await getContent(d.id).catch(() => null);
@@ -58,7 +61,7 @@ export async function restoreBackup(file, onProgress) {
     if (!cur && src.sample && hasSample) continue; // приветственная книга уже есть
     if (cur) {
       let changed = false;
-      if (cur.deletedAt) { delete cur.deletedAt; changed = true; }
+      if (cur.deletedAt) { delete cur.deletedAt; cur.restoredAt = Date.now(); changed = true; }
       if (num(src.posAt) > num(cur.posAt) && src.pos) { cur.pos = { ch: num(src.pos.ch) | 0, p: num(src.pos.p) | 0 }; cur.progress = num(src.progress); cur.posAt = src.posAt; changed = true; }
       if (changed) { await putDoc(cur); updated++; }
       continue;
@@ -77,6 +80,8 @@ export async function restoreBackup(file, onProgress) {
     doc.pos = { ch: num(src.pos?.ch) | 0, p: num(src.pos?.p) | 0 };
     doc.progress = Math.min(1, Math.max(0, num(src.progress)));
     doc.createdAt = num(src.createdAt) || Date.now();
+    const jr = cleanJr(src.jr);
+    if (jr) doc.jr = jr;
     doc.cover = false;
     if (typeof item.cover === 'string' && item.cover.length < 3e6) {
       try { await putCover(doc.id, new Blob([b64uDec(item.cover)], { type: /^image\/(jpeg|png|webp)$/.test(item.coverType) ? item.coverType : 'image/jpeg' })); doc.cover = true; } catch {}
@@ -85,10 +90,18 @@ export async function restoreBackup(file, onProgress) {
     added++;
   }
   if (data.stats) mergeStats(data.stats);
+  if (Array.isArray(data.reads)) await importReads(data.reads).catch(() => {});
   if (data.settings && typeof data.settings === 'object') {
     for (const k of Object.keys(DEFAULTS)) if (k !== 'onboarded' && typeof data.settings[k] === typeof DEFAULTS[k]) setSetting(k, data.settings[k]);
   }
   return { added, updated };
+}
+
+/** Учёт прочитанного в книге из файла копии — только правдоподобные числа */
+function cleanJr(jr) {
+  if (!jr || typeof jr !== 'object') return null;
+  const r = Array.isArray(jr.r) ? jr.r.filter((x) => Array.isArray(x) && x.length === 2 && x.every((v) => typeof v === 'number' && v >= 0 && v < 1e8) && x[1] > x[0]).slice(0, 500).map(([a, b]) => [Math.round(a), Math.round(b)]) : [];
+  return { r, w: Math.min(1e8, Math.max(0, num(jr.w))), ms: Math.min(1e11, Math.max(0, num(jr.ms))), s: num(jr.s), l: num(jr.l), ...(jr.rv ? { rv: 1 } : {}) };
 }
 
 /** Удалить навсегда то, что лежит в корзине дольше 30 дней */
@@ -184,7 +197,7 @@ export async function trashSheet(ctx) {
       ...docs.map((d) => h('div', { class: 'trash-row' },
         coverEl(d, 'cover-mini'),
         h('span', { class: 'pick-text' }, h('strong', { text: d.title }), h('small', { class: 'muted', text: t('deletedOn', { d: new Date(d.deletedAt).toLocaleDateString(lang) }) })),
-        h('button', { class: 'btn small', onClick: async () => { delete d.deletedAt; await putDoc(d); toast(t('bookRestored')); ctx.refresh(); paint(); } }, icon('undo', 16), t('restoreBook')))),
+        h('button', { class: 'btn small', onClick: async () => { delete d.deletedAt; d.restoredAt = Date.now(); await putDoc(d); toast(t('bookRestored')); ctx.refresh(); paint(); } }, icon('undo', 16), t('restoreBook')))),
       docs.length ? h('button', { class: 'btn big danger', onClick: async () => {
         if (!(await confirmSheet({ title: t('emptyTrash'), text: t('emptyTrashText'), ok: t('delete'), cancel: t('cancel'), danger: true }))) return;
         for (const d of docs) { await deleteDoc(d.id); forgetCover(d.id); }

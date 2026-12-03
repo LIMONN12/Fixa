@@ -1,5 +1,6 @@
 import { openZip, ZipError } from './zip.js';
 import { parseXml, parseHtml, extractBlocks, byLocal, allByLocal } from './extract.js';
+import { subjectGenre, yearOf, langOf, seriesNo } from './meta.js';
 
 function resolvePath(base, href) {
   const clean = decodeURIComponent(href.split('#')[0].split('?')[0]);
@@ -69,7 +70,35 @@ export async function parseEpub(buffer, fallbackTitle) {
     if (paras.length) chapters.push({ title: chTitle || String(n), paras });
   }
   const cover = await readCover(zip, opf, manifest, base).catch(() => null);
-  return { title, author, chapters, cover };
+  return { title, author, chapters, cover, ...readMeta(opf) };
+}
+
+/**
+ * Жанр (dc:subject), серия (calibre:series или EPUB3 belongs-to-collection), язык и год.
+ * Год берём только если он помечен как год создания или первой публикации: обычно dc:date — дата этого издания.
+ */
+function readMeta(opf) {
+  const metas = allByLocal(opf, 'meta');
+  const named = (n) => metas.find((m) => m.getAttribute('name') === n)?.getAttribute('content') || '';
+  let series = named('calibre:series'), no = named('calibre:series_index');
+  if (!series) {
+    const col = metas.find((m) => m.getAttribute('property') === 'belongs-to-collection');
+    if (col) {
+      series = col.textContent;
+      const id = col.getAttribute('id');
+      no = metas.find((m) => id && m.getAttribute('refines') === '#' + id && m.getAttribute('property') === 'group-position')?.textContent || '';
+    }
+  }
+  const dates = allByLocal(opf, 'date');
+  const original = dates.find((d) => /original|creation|created/i.test(d.getAttribute('opf:event') || d.getAttribute('event') || ''));
+  const origMeta = metas.find((m) => /original-publication|dcterms:created/i.test(m.getAttribute('property') || ''));
+  return {
+    genre: subjectGenre(allByLocal(opf, 'subject').map((s) => s.textContent)),
+    series: String(series || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    seriesNo: seriesNo(no),
+    year: yearOf(original?.textContent || origMeta?.textContent || ''),
+    lang: langOf(byLocal(opf, 'language')?.textContent),
+  };
 }
 
 async function readToc(zip, opf, manifest, base) {

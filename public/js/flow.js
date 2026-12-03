@@ -6,10 +6,10 @@ import { startSession, recordFlow } from './stats.js';
 import { settings, setSetting, FONTS } from './settings.js';
 
 /** Flow-режим (RSVP): слова по одному, буква фокуса всегда в центре */
-export function openFlow(words, onClose, { ends = new Set() } = {}) {
+export function openFlow(words, onClose, { ends = new Set(), fresh = null, onCount = null } = {}) {
   if (!words.length) return;
   let i = 0, playing = false, timer = null;
-  const session = startSession({ always: () => playing });
+  const session = startSession({ always: () => playing, onCount });
   let streakWords = 0, streakWpm = 0; // для рекорда: слова подряд на одной скорости
 
   const left = h('span', { class: 'fl-left' });
@@ -80,7 +80,7 @@ export function openFlow(words, onClose, { ends = new Set() } = {}) {
     if (i >= words.length - 1) { setPlaying(false); return; }
     timer = setTimeout(() => {
       i++; show(); tick();
-      session.words(1);
+      session.words(1, fresh?.(i) ? 1 : 0);
       if (streakWpm !== settings.wpm) { streakWpm = settings.wpm; streakWords = 0; }
       if (++streakWords === 200) recordFlow(settings.wpm, 200);
     }, delay(words[i], i));

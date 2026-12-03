@@ -40,6 +40,13 @@ export const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS library_added ON library(added)',
   // Обложки: маленькая (для списков) и большая (для страницы книги и скачивания)
   'CREATE TABLE IF NOT EXISTS covers (book_id TEXT PRIMARY KEY, small BLOB NOT NULL, large BLOB NOT NULL, updated INTEGER NOT NULL)',
+  // «Путь читателя»: прочтения из приложения (время — в миллисекундах; seq — номер изменения для синхронизации)
+  "CREATE TABLE IF NOT EXISTS reads (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 1, title TEXT NOT NULL DEFAULT '', author TEXT NOT NULL DEFAULT '', lang TEXT NOT NULL DEFAULT '', genre TEXT NOT NULL DEFAULT '', series TEXT NOT NULL DEFAULT '', series_no REAL NOT NULL DEFAULT 0, year INTEGER NOT NULL DEFAULT 0, words INTEGER NOT NULL DEFAULT 0, read_words INTEGER NOT NULL DEFAULT 0, read_ms INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0, finished INTEGER NOT NULL DEFAULT 0, rating INTEGER NOT NULL DEFAULT 0, fav INTEGER NOT NULL DEFAULT 0, legacy INTEGER NOT NULL DEFAULT 0, comeback INTEGER NOT NULL DEFAULT 0, memory TEXT NOT NULL DEFAULT '', deleted INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0)",
+  'CREATE UNIQUE INDEX IF NOT EXISTS reads_book ON reads(user_id, key, n)',
+  'CREATE INDEX IF NOT EXISTS reads_user_seq ON reads(user_id, seq)',
+  'CREATE INDEX IF NOT EXISTS reads_seq ON reads(seq)',
+  // …и итог, который видят другие: опыт, уровень, звание (считает сервер)
+  "CREATE TABLE IF NOT EXISTS journey (user_id TEXT PRIMARY KEY, xp INTEGER NOT NULL DEFAULT 0, level INTEGER NOT NULL DEFAULT 1, title TEXT NOT NULL DEFAULT '', data TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL DEFAULT 0)",
 ];
 
 // Новые столбцы старых таблиц: [версия, команда]. Версия базы хранится в meta.schema_v; выполняются только

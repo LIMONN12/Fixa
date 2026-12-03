@@ -141,7 +141,7 @@ await step('Страница книги: лайк, жалоба, автор', as
 
 await step('Каталог портала: карточки и поиск', async () => {
   const { page } = A;
-  await page.click('.tabbar .tab:nth-child(2)');
+  await page.click('.tabbar .portal-tab');
   await page.waitForSelector('.portal .pcard:not(.skeleton)');
   assert(await page.locator('.portal .pcard:not(.skeleton)').count() === 1);
   await page.fill('.portal .search input', 'нет-такой-книги');
@@ -285,7 +285,9 @@ await step('Корзина: удаление с отменой и восстан
   await docMenu(page, 'Лента для прокрутки');
   await page.locator('dialog .menu-item.danger').click();
   await page.waitForSelector('.toast-action.show');
-  assert(await page.locator('.doc-row').count() === n - 1, 'книга убрана');
+  // Подсказка «Отменить» появляется сразу, а библиотека перерисовывается следом (с профилем в фоне идёт синхронизация)
+  await page.waitForFunction((n) => document.querySelectorAll('.doc-row').length === n - 1, n, { timeout: 4000 }).catch(() => {});
+  assert(await page.locator('.doc-row').count() === n - 1, 'книга убрана: ' + n + ' → ' + await page.locator('.doc-row').count() + ' ' + JSON.stringify(await page.evaluate(async () => { const db = await import('/js/db.js'); return [location.hash, document.querySelectorAll('dialog[open]').length, (await db.listDocs()).map((d) => [d.title.slice(0, 12), !!d.deletedAt])]; })));
   await A.shot('p10-undo');
   await page.click('.toast-action button');
   await page.waitForTimeout(400);

@@ -1,6 +1,8 @@
 // Хранилище библиотеки в IndexedDB (всё остаётся на устройстве пользователя).
+import { mergeJr } from './journey-rules.js';
+
 const DB_NAME = 'fixa';
-const VERSION = 2;
+const VERSION = 3;
 let dbp;
 
 function open() {
@@ -12,6 +14,8 @@ function open() {
       if (!db.objectStoreNames.contains('docs')) db.createObjectStore('docs', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('content')) db.createObjectStore('content', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('covers')) db.createObjectStore('covers', { keyPath: 'id' });
+      // «Путь читателя»: прочтения (остаются, даже если книгу удалили из библиотеки)
+      if (!db.objectStoreNames.contains('reads')) db.createObjectStore('reads', { keyPath: 'id' });
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -71,8 +75,14 @@ export function putDoc(doc) {
     const next = { ...doc };
     if (cur) {
       for (const k of ['cloudId', 'cloudOwn', 'publishedAt', 'finishedAt']) if (next[k] == null && cur[k] != null) next[k] = cur[k];
+      // Жанр и прочее, что могли указать позже (на экране «Книга прочитана»), старая копия не стирает
+      for (const k of ['genre', 'lang', 'series', 'seriesNo', 'year']) if (!next[k] && cur[k]) next[k] = cur[k];
       if ((cur.posAt || 0) > (next.posAt || 0)) { next.pos = cur.pos; next.progress = cur.progress; next.posAt = cur.posAt; }
       if ((cur.syncedPosAt || 0) > (next.syncedPosAt || 0)) next.syncedPosAt = cur.syncedPosAt;
+      // Учёт прочитанного только растёт — объединяем, чтобы старая копия книги не откатила его назад
+      if (cur.jr) next.jr = mergeJr(cur.jr, next.jr);
+      // Книга в корзине: старая копия без отметки её оттуда не возвращает — только явное восстановление (restoredAt)
+      if (cur.deletedAt && !next.deletedAt && !((next.restoredAt || 0) > cur.deletedAt)) next.deletedAt = cur.deletedAt;
     }
     store.put(next);
   });
@@ -99,6 +109,19 @@ export function putCover(id, blob) {
 
 export function getCover(id) {
   return tx(['covers'], 'readonly', (t) => req2p(t.objectStore('covers').get(id))).then((r) => r?.blob || null);
+}
+
+// ---------------- Прочтения («Путь читателя») ----------------
+export function listReads() {
+  return tx(['reads'], 'readonly', (t) => req2p(t.objectStore('reads').getAll()));
+}
+
+export function putReads(list) {
+  return tx(['reads'], 'readwrite', (t) => { const st = t.objectStore('reads'); for (const r of list) st.put(r); });
+}
+
+export function deleteReads(ids) {
+  return tx(['reads'], 'readwrite', (t) => { const st = t.objectStore('reads'); for (const id of ids) st.delete(id); });
 }
 
 /** Просим браузер не удалять данные при нехватке места */
