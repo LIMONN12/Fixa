@@ -38,7 +38,7 @@ async function device(name, { width = 440, height = 956 } = {}) {
     window.__fixaNoVT = true;
     window.__csp = window.__csp || [];
     document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-    if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true })); localStorage.setItem('fixa.whatsnew', '2');
+    if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true })); localStorage.setItem('fixa.whatsnew', '2.1');
     if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
   });
   const cdp = await ctx.newCDPSession(page);
@@ -138,13 +138,13 @@ await step('Комментарий с телефона 360 px: появляет�
   await B.shot('s01-comment-360');
 });
 
-await step('Подписка на автора, лента «Подписки» и фильтр по жанру', async () => {
+await step('Заявка в друзья автору (она же подписка), лента «Подписки» и фильтр по жанру', async () => {
   const { page } = B;
   await page.click('dialog .owner-row');
-  await page.waitForSelector('.profile-head .follow-btn');
-  await page.click('.follow-btn');
-  await page.locator('.follow-btn', { hasText: 'Вы подписаны' }).waitFor();
-  assert((await page.textContent('.profile-stats span:nth-child(2) strong')).trim() === '1', 'подписчик');
+  await page.waitForSelector('.profile-head .fr-add');
+  await page.click('.profile-head .fr-add');
+  await page.locator('.profile-head .fr-state', { hasText: 'Заявка отправлена' }).waitFor();
+  assert((await page.textContent('.profile-stats > :nth-child(2) strong')).trim() === '1', 'подписчик');
   assert(await fits(page), 'профиль шире экрана');
   await B.shot('s02-profile-follow');
   await page.goto(url + '/#/portal');
@@ -172,7 +172,7 @@ await step('Уведомления у автора: колокольчик, сп
   await page.click('.bell');
   await page.waitForSelector('dialog .note');
   const notes = await page.locator('dialog .note').allTextContents();
-  assert(notes.length === 2 && notes.some((n) => n.includes('Борис Читатель') && n.includes('комментарий')) && notes.some((n) => n.includes('подписка')), 'уведомления: ' + notes.join(' | '));
+  assert(notes.length === 2 && notes.some((n) => n.includes('Борис Читатель') && n.includes('комментарий')) && notes.some((n) => n.includes('в друзья')), 'уведомления: ' + notes.join(' | '));
   await page.waitForTimeout(300);
   await A.shot('s04-notifications');
   await page.locator('dialog .note', { hasText: 'комментарий' }).click();

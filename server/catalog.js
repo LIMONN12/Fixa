@@ -17,7 +17,7 @@ const MAX_COVER = 600 * 1024;
 const POP_DAYS = 30;
 
 // Open Library просит назваться и оставить адрес для связи — это открытый адрес поддержки Fixa (его можно заменить переменной CONTACT_EMAIL)
-const userAgent = (env) => `Fixa/2.0 (+https://fixareading.com; ${String(env?.CONTACT_EMAIL || 'fixareading@gmail.com').replace(/[^\w.@+-]/g, '')})`;
+const userAgent = (env) => `Fixa/2.1 (+https://fixareading.com; ${String(env?.CONTACT_EMAIL || 'fixareading@gmail.com').replace(/[^\w.@+-]/g, '')})`;
 const clean = (s, max) => (typeof s === 'string' ? s.normalize('NFC').replace(CTRL, '').replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const edgeCache = () => (typeof caches !== 'undefined' && caches.default ? caches.default : null);
 
@@ -133,6 +133,70 @@ async function search(c) {
   return out(c, { fixa, ol: ol?.items || [], olOk: !!ol });
 }
 
+// ---------------- Подборки без поиска ----------------
+// Разделы «Все книги»: темы Open Library. Сначала — книги, у которых есть издание на языке читателя
+// (название — из него), если таких мало — добавляются остальные. Ответ живёт в кэше сутки.
+export const SHELVES = {
+  classics: 'subject:"classic literature"',
+  fantasy: 'subject:fantasy',
+  scifi: 'subject:"science fiction"',
+  detective: 'subject:"detective and mystery stories"',
+  adventure: 'subject:"adventure stories"',
+  romance: 'subject:"love stories"',
+  kids: 'subject:"juvenile fiction"',
+  historical: 'subject:"historical fiction"',
+  poetry: 'subject:poetry',
+};
+const SHELF_SIZE = 16;
+
+async function olShelf(c, shelf, lang) {
+  const fields = 'key,title,author_name,first_publish_year,number_of_pages_median,cover_i,language,edition_count,editions,editions.key,editions.title,editions.language,editions.cover_i';
+  const get = async (q) => {
+    const res = await olFetch(c.env, `${OL_SEARCH}?q=${encodeURIComponent(q)}&fields=${fields}&limit=24&sort=editions&lang=${lang}`);
+    if (!res.ok) throw new Error('ol ' + res.status);
+    const data = await res.json();
+    return (Array.isArray(data?.docs) ? data.docs : []).map((d) => olItem(d, lang)).filter(Boolean);
+  };
+  const base = SHELVES[shelf];
+  let items;
+  if (lang === 'en') items = await get(base);
+  else {
+    items = await get(`${base} AND language:${LANG3[lang]}`).catch(() => []);
+    if (items.length < 8) items = [...items, ...(await get(base))];
+  }
+  const seen = new Set();
+  items = items.filter((x) => !seen.has(x.id) && seen.add(x.id));
+  // С обложкой — вперёд (порядок внутри сохраняется)
+  return [...items.filter((x) => x.cover), ...items.filter((x) => !x.cover)].slice(0, SHELF_SIZE);
+}
+
+/** GET /api/catalog/browse?shelf=fantasy&lang=ru — подборка по теме для «Все книги» */
+async function browse(c) {
+  const shelf = Object.hasOwn(SHELVES, c.url.searchParams.get('shelf') || '') ? c.url.searchParams.get('shelf') : null;
+  if (!shelf) throw new HttpError(400, 'bad_input');
+  const lang = LANGS.includes(c.url.searchParams.get('lang')) ? c.url.searchParams.get('lang') : 'en';
+  const cache = edgeCache();
+  const key = new Request(`${c.url.origin}/__cache/olshelf?lang=${lang}&s=${shelf}`);
+  const reply = (body) => new Response(body, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+  if (cache) {
+    const hit = await cache.match(key).catch(() => null);
+    if (hit) return reply(hit.body);
+  }
+  await limit(c, 'catb:' + c.ip, 120, 3600);
+  let items;
+  try { items = await olShelf(c, shelf, lang); }
+  catch (e) { console.warn('openlibrary shelf', String(e?.message || e)); return out(c, { items: [], ok: false }); }
+  const body = JSON.stringify({ items, ok: true });
+  if (items.length) {
+    const p = Promise.all([
+      cache ? cache.put(key, new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${OL_TTL}` } })).catch(() => {}) : null,
+      remember(c, items),
+    ]);
+    if (c.ctx?.waitUntil) c.ctx.waitUntil(p);
+  }
+  return reply(body);
+}
+
 /** GET /api/catalog/popular — «Сейчас читают в Fixa»: книги, которые отмечают или берут в Клубе хотя бы двое */
 async function popular(c) {
   const cache = edgeCache();
@@ -168,6 +232,7 @@ async function popular(c) {
 export const catalogRoutes = [
   ['GET', /^\/api\/catalog\/search$/, search],
   ['GET', /^\/api\/catalog\/popular$/, popular],
+  ['GET', /^\/api\/catalog\/browse$/, browse],
 ];
 
 // ---------------- Обложки Open Library ----------------

@@ -88,6 +88,13 @@ const MIGRATIONS = [
   [3, 'DROP TABLE IF EXISTS transfers'],
   // 4: прочтения книг без файла (1 — страницы отмечены, 2 — добавлена уже прочитанной)
   [4, 'ALTER TABLE reads ADD COLUMN kind INTEGER NOT NULL DEFAULT 0'],
+  // 5: друзья — заявка в друзья это подписка с friend = 1 (как во ВКонтакте); declined — заявку отклонили
+  // или из друзей убрали, а человек остался в подписчиках. Приватность профиля и поиск людей.
+  [5, 'ALTER TABLE follows ADD COLUMN friend INTEGER NOT NULL DEFAULT 0'],
+  [5, 'ALTER TABLE follows ADD COLUMN declined INTEGER NOT NULL DEFAULT 0'],
+  [5, "ALTER TABLE users ADD COLUMN privacy TEXT NOT NULL DEFAULT ''"],
+  [5, 'ALTER TABLE users ADD COLUMN findable INTEGER NOT NULL DEFAULT 1'],
+  [5, "ALTER TABLE users ADD COLUMN search TEXT NOT NULL DEFAULT ''"],
 ];
 const VERSION = Math.max(...MIGRATIONS.map(([v]) => v));
 

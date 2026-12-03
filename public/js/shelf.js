@@ -171,6 +171,12 @@ function garland(lights) {
   }
   return svg;
 }
+/** Витрина только для просмотра (в профиле — своём или чужом): стена, дерево, гирлянда и украшения из vit */
+export function bookcase(list, vit, open) {
+  const v = vit && typeof vit === 'object' ? vit : {};
+  return h('div', { class: 'vit', dataset: { wall: v.wall || 'w-stars', wood: v.wood || 'oak' } },
+    garland(v.lights || 'l-warm'), spines(list, open, { items: v.deco && typeof v.deco === 'object' ? v.deco : {}, editing: false }));
+}
 function vitrina(list, open, { editing, repaint }) {
   const l = look();
   const deco = { items: l.vit.deco || {}, editing, repaint, onPick: (i) => decoPicker(i, repaint) };

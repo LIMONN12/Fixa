@@ -1,8 +1,10 @@
 // Книги без файла: бумажные, аудио, в другом приложении («Отмечаю»). Хранятся на устройстве (IndexedDB)
 // и, если есть профиль, синхронизируются вместе с «Путём читателя». Страницы и минуты человек отмечает
 // сам (или таймером) — они идут в статистику дня; прочитанная книга — в «Путь» (recordTrackRead).
-import { listTracks, putTracks, putCover } from './db.js';
+import { listTracks, putTracks, putCover, listDocs } from './db.js';
 import { cleanTrack, trackKey, trackShare, AUDIO_MIN_PER_PAGE } from './track-rules.js';
+import { bookKey, isBookDoc } from './journey-rules.js';
+import { cachedMe } from './api.js';
 import { addPaper } from './stats.js';
 import { syncPart, scheduleJourneySync, recordTrackRead, updateRead, state as jstate } from './journey.js';
 import { makeThumb, forgetCover } from './covers.js';
@@ -27,6 +29,36 @@ export const findTrack = (title, author, cat = '') => {
   const k = trackKey(title, author);
   return allTracks().find((x) => (cat && x.cat === cat) || x.key === k) || null;
 };
+
+/** Статус книги с файлом: что выбрал человек (отложено, хочу) — пока он её снова не открыл; иначе по чтению */
+export function docStatus(d) {
+  const at = d.statusAt || 0;
+  if ((d.status === 'paused' || d.status === 'want') && !((d.lastOpenedAt || 0) > at)) return d.status;
+  if (d.finishedAt || (d.progress || 0) >= 0.98) return 'done';
+  if (d.lastOpenedAt) return 'reading';
+  return 'want';
+}
+
+const NOW_DOC_DAYS = 30;
+/**
+ * «Сейчас читаю» для профиля: книги со статусом «Читаю» — без файла и с файлом (открытые за последний месяц),
+ * самые свежие сначала. Вставленный текст и пример не попадают.
+ */
+export async function nowReading(max = 4) {
+  await initTracks();
+  const docs = await listDocs().catch(() => []);
+  const since = Date.now() - NOW_DOC_DAYS * 864e5;
+  const items = [];
+  for (const d of docs) {
+    if (d.deletedAt || !isBookDoc(d) || docStatus(d) !== 'reading' || (d.lastOpenedAt || 0) < since) continue;
+    items.push({ key: bookKey(d.title, d.author, d.wordCount), title: d.title || '', author: d.author || '', pct: Math.round(Math.min(1, d.progress || 0) * 100), fmt: 'fixa', cover: 0, cat: '', at: d.lastOpenedAt || 0, docId: d.id });
+  }
+  for (const tr of allTracks()) {
+    if (tr.status !== 'reading') continue;
+    items.push({ key: tr.key, title: tr.title, author: tr.author || '', pct: Math.round(trackShare(tr) * 100), fmt: tr.format || 'paper', cover: tr.cover || 0, cat: tr.cat || '', at: Math.max(tr.updated || 0, tr.started || 0), trackId: tr.id });
+  }
+  return items.filter((x) => x.title).sort((a, b) => b.at - a.at).slice(0, max);
+}
 
 // Только на этом устройстве: обложка уже сохранена, прикреплённый файл, «ещё не ушло на сервер»
 const LOCAL = ['dirty', 'hasCover', 'docId'];
@@ -204,11 +236,18 @@ export const timerMs = () => { const v = timer(); return v ? Math.min(Date.now()
 
 // ---------------- Синхронизация (вместе с «Путём») ----------------
 const skipped = new Set(); // сервер не принял (лимит, чужой id) — до перезапуска не повторяем
+let nowList = null;
 syncPart({
+  // «Сейчас читаю» уходит один раз за синхронизацию; если человек скрыл его ото всех — пустым списком
+  async prepare() {
+    const hidden = cachedMe()?.privacy?.reading === 'me';
+    nowList = hidden ? [] : (await nowReading().catch(() => null))?.map(({ at, docId, trackId, ...x }) => x) ?? null;
+  },
   collect(body) {
     const dirty = (list || []).filter((x) => x.dirty && !skipped.has(x.id)).slice(0, 100);
     body.tracks = dirty.map(toServer);
     body.tsince = jstate.tpulled || 0;
+    if (nowList) { body.now = { list: nowList, at: Date.now() }; nowList = null; }
     return new Map(dirty.map((x) => [x.id, x.updated]));
   },
   async absorb(res, sent) {

@@ -391,7 +391,7 @@ addStrings({
     hp4t: 'XP', hp4x: 'For new pages in Fixa, for logged pages (half as much, up to 40 a day), for finished books, goals, tasks and achievements. Re-reading or flipping through doesn’t count.',
     hp5t: 'Decorations', hp5x: 'Outfits, the little house, shelves and themes open up by reading, tasks, achievements and events. Nothing is sold.',
     hp6t: 'Shelves', hp6x: 'Your library can be a list or shelves — name, arrange and decorate your own. The Showcase in the World keeps the books you’ve read.',
-    hp7t: 'Profile and privacy', hp7x: 'A profile is optional. With it, books without files, reads, shelves and Ogonyok’s look sync across devices. Title search goes through the Fixa server to Open Library — without your data.',
+    hp7t: 'Profile and privacy', hp7x: 'A profile is optional. With it, books without files, reads, shelves and Ogonyok’s look sync across devices, and you can add friends. By default only friends see your Showcase and what you’re reading now — change it in Profile → Privacy. Title search goes through the Fixa server to Open Library — without your data.',
     wnKicker: 'Fixa 2.0', wnTitle: 'A big update', wnLead: 'Fixa is now a reader and a reading journal in one — with a new look and a little friend.',
     wn1t: 'New look: Fairy-tale book', wn1x: 'Warm paper, watercolour and six themes (Profile → ⚙ → Appearance). In the evening the night theme turns on by itself.',
     wn2t: 'Ogonyok and the World', wn2x: 'A new tab: your companion grows as you read. A little house, outfits, the Bookland map, daily tasks and Winter evenings in December.',
@@ -409,7 +409,7 @@ addStrings({
     hp4t: 'Опыт', hp4x: 'За новые страницы в Fixa, за отмеченные страницы (вдвое меньше, до 40 в день), за прочитанные книги, цели, поручения и достижения. Перечитанное и пролистанное не считается.',
     hp5t: 'Украшения', hp5x: 'Наряды, домик, полки и темы открываются чтением, поручениями, достижениями и событиями. Ничего не продаётся.',
     hp6t: 'Полки', hp6x: 'Библиотека — списком или на полках: свои полки можно называть, переставлять и украшать. Витрина в Мире хранит прочитанные книги.',
-    hp7t: 'Профиль и приватность', hp7x: 'Профиль не обязателен. С ним книги без файла, прочтения, полки и облик Огонька синхронизируются между устройствами. Поиск по названию идёт через сервер Fixa к Open Library — без твоих данных.',
+    hp7t: 'Профиль и приватность', hp7x: 'Профиль не обязателен. С ним книги без файла, прочтения, полки и облик Огонька синхронизируются между устройствами, а ещё можно добавлять друзей. Витрину и «Сейчас читаю» по умолчанию видят только друзья — это меняется в Профиль → Приватность. Поиск по названию идёт через сервер Fixa к Open Library — без твоих данных.',
     wnKicker: 'Fixa 2.0', wnTitle: 'Большое обновление', wnLead: 'Fixa теперь — читалка и дневник чтения в одном: с новым видом и маленьким другом.',
     wn1t: 'Новый вид «Сказочная книжка»', wn1x: 'Тёплая бумага, акварель и шесть тем (Профиль → ⚙ → Оформление). Вечером ночная тема включается сама.',
     wn2t: 'Огонёк и Мир', wn2x: 'Новая вкладка: компаньон растёт от чтения. Домик, наряды, карта «Книжный край», поручения дня и «Зимние вечера» в декабре.',
@@ -427,7 +427,7 @@ addStrings({
     hp4t: 'Досвід', hp4x: 'За нові сторінки у Fixa, за відмічені сторінки (удвічі менше, до 40 на день), за прочитані книжки, цілі, доручення й досягнення. Перечитане й прогорнуте не рахується.',
     hp5t: 'Прикраси', hp5x: 'Вбрання, будиночок, полиці й теми відкриваються читанням, дорученнями, досягненнями й подіями. Нічого не продається.',
     hp6t: 'Полиці', hp6x: 'Бібліотека — списком або на полицях: свої полиці можна називати, переставляти й прикрашати. Вітрина у Світі зберігає прочитані книжки.',
-    hp7t: 'Профіль і приватність', hp7x: 'Профіль не обовʼязковий. З ним книжки без файлу, прочитання, полиці й вигляд Вогника синхронізуються між пристроями. Пошук за назвою йде через сервер Fixa до Open Library — без твоїх даних.',
+    hp7t: 'Профіль і приватність', hp7x: 'Профіль не обовʼязковий. З ним книжки без файлу, прочитання, полиці й вигляд Вогника синхронізуються між пристроями, а ще можна додавати друзів. Вітрину і «Зараз читаю» типово бачать лише друзі — це змінюється в Профіль → Приватність. Пошук за назвою йде через сервер Fixa до Open Library — без твоїх даних.',
     wnKicker: 'Fixa 2.0', wnTitle: 'Велике оновлення', wnLead: 'Fixa тепер — читалка й щоденник читання в одному: з новим виглядом і маленьким другом.',
     wn1t: 'Новий вигляд «Казкова книжка»', wn1x: 'Теплий папір, акварель і шість тем (Профіль → ⚙ → Оформлення). Увечері нічна тема вмикається сама.',
     wn2t: 'Вогник і Світ', wn2x: 'Нова вкладка: компаньйон росте від читання. Будиночок, вбрання, мапа «Книжковий край», доручення дня й «Зимові вечори» у грудні.',
@@ -477,7 +477,7 @@ addStrings({
 });
 
 addStrings({
-  en: { wnRow: 'What’s new in 2.0' },
-  ru: { wnRow: 'Что нового в 2.0' },
-  uk: { wnRow: 'Що нового у 2.0' },
+  en: { wnRow: 'What’s new' },
+  ru: { wnRow: 'Что нового' },
+  uk: { wnRow: 'Що нового' },
 });

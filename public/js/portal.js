@@ -1,6 +1,6 @@
 // Портал: общая библиотека, страницы книг, профили, публикация, жалобы, модерация и облако
 import { h, icon, sheet, toast, toastAction, haptic, confirmSheet, debounce, stagger, fill, leaveSheetRoute } from './ui.js';
-import { t, nf, fmtDuration, lang } from './i18n.js';
+import { t, nf, pl, fmtDuration, lang } from './i18n.js';
 import { api, cachedMe, refreshMe, setMe, onAuth, onMutate, errorText } from './api.js';
 import { authSheet, avatarEl, editProfileSheet, addPasskeySheet, adminClaimSheet } from './auth.js';
 import { coverEl, coverSrc } from './covers.js';
@@ -147,26 +147,28 @@ export function renderPortal(root, ctx, { sub = '', animate = false } = {}) {
     bellSlot,
     h('button', { class: 'icon-btn tinted', 'aria-label': t('publish'), onClick: () => pickToPublish(ctx) }, icon('upload')),
     meButton(ctx));
-  // Две вкладки: книги с файлами (читать в Fixa) и все книги (каталог для «Отмечать»)
-  let tab = sessionStorage.getItem('fixa.ptab') === 'all' ? 'all' : 'fixa';
+  // Три вкладки: книги с файлами (читать в Fixa), все книги (каталог для «Отмечать») и люди (друзья)
+  const TABS = ['fixa', 'all', 'people'];
+  let tab = TABS.includes(sessionStorage.getItem('fixa.ptab')) ? sessionStorage.getItem('fixa.ptab') : 'fixa';
   const fixaPane = h('div', { class: 'club-pane' }, h('label', { class: 'search' }, icon('search', 18), input), seg, chips, top, state, list, more);
-  let allPane = null;
+  const lazyPanes = {};
+  const makePane = { all: () => import('./club.js').then((m) => m.allBooksPane(ctx)), people: () => import('./people.js').then((m) => m.peoplePane(ctx)) };
   const panes = h('div', { class: 'club-panes' });
-  const tabs = h('div', { class: 'segmented club-tabs', role: 'tablist', 'aria-label': t('club') }, [['fixa', t('cbTabFixa')], ['all', t('cbTabAll')]].map(([k, label]) =>
+  const tabs = h('div', { class: 'segmented club-tabs', role: 'tablist', 'aria-label': t('club') }, [['fixa', t('cbTabFixa')], ['all', t('cbTabAll')], ['people', t('cbTabPeople')]].map(([k, label]) =>
     h('button', { role: 'tab', 'aria-selected': String(tab === k), 'aria-checked': String(tab === k), dataset: { k }, onClick: () => { if (tab !== k) { tab = k; sessionStorage.setItem('fixa.ptab', k); haptic(); paintTab(); } } }, label)));
   function paintTab() {
     tabs.querySelectorAll('button').forEach((b) => { b.setAttribute('aria-selected', String(b.dataset.k === tab)); b.setAttribute('aria-checked', String(b.dataset.k === tab)); });
-    if (tab === 'all') {
-      if (!allPane) allPane = import('./club.js').then((m) => m.allBooksPane(ctx));
-      allPane.then((el) => { if (tab === 'all' && page.isConnected) fill(panes, el); });
-    } else fill(panes, fixaPane);
+    if (tab === 'fixa') { fill(panes, fixaPane); return; }
+    const k = tab;
+    lazyPanes[k] ||= makePane[k]();
+    lazyPanes[k].then((el) => { if (tab === k && page.isConnected) fill(panes, el); });
   }
   const main = h('main', { class: 'lib-main' }, tabs, panes);
   const page = h('div', { class: 'page portal' }, header, main, ctx.tabBar('portal'));
   fill(root, page);
   paintTab();
-  // Потянуть вниз — обновить каталог и счётчик уведомлений (карточки на месте, пока идёт загрузка)
-  setRefresh(main, () => Promise.all([tab === 'all' ? allPane?.then((el) => el.refresh()) : load(true, true), cachedMe() ? refreshMe() : null]));
+  // Потянуть вниз — обновить вкладку и счётчик уведомлений (карточки на месте, пока идёт загрузка)
+  setRefresh(main, () => Promise.all([tab === 'fixa' ? load(true, true) : lazyPanes[tab]?.then((el) => el.refresh()), cachedMe() ? refreshMe() : null]));
   const offAuth = onAuth(() => fill(bellSlot, bellButton(ctx)));
   if (cachedMe()) refreshMe();
 
@@ -259,7 +261,7 @@ export function renderPortal(root, ctx, { sub = '', animate = false } = {}) {
     } else open?.close();
   }
   if (sub) onSub(sub);
-  return { cleanup: () => { seq++; offAuth(); }, onSub };
+  return { cleanup: () => { seq++; offAuth(); lazyPanes.people?.then((el) => el.cleanup?.()); }, onSub };
 }
 
 // ---------------- Страница книги ----------------
@@ -467,9 +469,9 @@ export function notesSheet(ctx) {
       const line = (n) => t('note_' + n.kind, { name: n.actor?.name || '', book: n.book?.title || n.info || '' });
       fill(body, h('h3', { class: 'sheet-title', text: t('notifications') }),
         d.notes.length ? null : h('div', { class: 'pstate' }, h('div', { class: 'empty-ic' }, icon('bell', 36)), h('h2', { text: t('notesEmpty') }), h('p', { class: 'muted', text: t('notesEmptyText') })),
-        ...d.notes.filter((n) => ['comment', 'reply', 'follow', 'featured', 'approved', 'removed', 'banned'].includes(n.kind)).map((n) => h('button', {
-          class: 'note' + (n.seen ? '' : ' new'),
-          onClick: () => { if (n.book) go('#/portal/b/' + n.book.id); else if (n.kind === 'follow' && n.actor) go('#/u/' + n.actor.handle); else if (n.kind === 'banned') go('#/me'); },
+        ...d.notes.filter((n) => ['comment', 'reply', 'follow', 'friend_req', 'friend_ok', 'featured', 'approved', 'removed', 'banned'].includes(n.kind)).map((n) => h('button', {
+          class: 'note' + (n.seen ? '' : ' new') + (n.kind.startsWith('friend') ? ' note-friend' : ''),
+          onClick: () => { if (n.book) go('#/portal/b/' + n.book.id); else if ((n.kind === 'follow' || n.kind.startsWith('friend')) && n.actor) go('#/u/' + n.actor.handle); else if (n.kind === 'banned') go('#/me'); },
         },
           n.actor ? avatarEl(n.actor, 38) : h('span', { class: 'note-ic' }, icon(n.kind === 'featured' ? 'star' : n.kind === 'approved' ? 'check' : 'shield', 20)),
           h('span', { class: 'note-text' }, h('strong', { text: line(n) }),
@@ -604,15 +606,31 @@ function journeyChip(jr, onClick) {
     h('span', { 'aria-hidden': 'true', text: ti.icon }), t('jProfileLevel', { n: nf(jr.level), t: t('ti_' + ti.id) }));
 }
 
-function profileHeader(user, stats, action, jr = null, onJourney = null) {
+/** Цифры под именем: [подпись, число, onClick?] */
+function statsRow(list) {
+  return h('div', { class: 'profile-stats' }, list.map(([label, n, onClick]) => h(onClick ? 'button' : 'span', { onClick, class: onClick ? 'ps-link' : null },
+    h('strong', { text: nf(n || 0) }), h('small', { text: label }))));
+}
+/** Друзья, подписчики (кто не в друзьях) и публикации — у того, кто выкладывает книги */
+function socialStats(d, onFriends) {
+  const st = d.stats || {};
+  const subs = st.subscribers ?? st.followers ?? 0;
+  return [
+    [pl(st.friends || 0, 'friends'), st.friends || 0, onFriends],
+    [pl(subs, 'followers'), subs],
+    ...(st.books ? [[pl(st.books, 'pubs'), st.books], [pl(st.likes || 0, 'likes'), st.likes]] : []),
+  ];
+}
+
+function profileHeader(user, statsEl, action, jr = null, onJourney = null, note = null) {
   return h('section', { class: 'profile-head' },
     avatarEl(user, 84),
     nameEl(user, 'h2'),
     h('p', { class: 'muted', text: '@' + user.handle }),
     journeyChip(jr, onJourney),
     user.bio ? h('p', { class: 'profile-bio', text: user.bio }) : null,
-    stats ? h('div', { class: 'profile-stats' },
-      [['books', stats.books], ['followersN', stats.followers || 0], ['likesN', stats.likes], ['downloadsN', stats.downloads]].map(([k, n]) => h('span', {}, h('strong', { text: nf(n) }), h('small', { text: t(k) })))) : null,
+    statsEl || null,
+    note || null,
     action || null);
 }
 
@@ -631,33 +649,32 @@ export function renderUser(root, ctx, handle) {
       h('h1', { class: 'small-title', text: '@' + handle })),
     main, ctx.tabBar('portal'));
   fill(root, page);
-  let alive = true;
+  let alive = true, first = true;
   setRefresh(main, () => load());
   load();
   async function load() {
     try {
-      const d = await api('/api/users/' + encodeURIComponent(handle));
+      // Свой профиль здесь — «Публичная страница»: виджеты такие, какими их видят не-друзья
+      const path = '/api/users/' + encodeURIComponent(handle);
+      const mine = cachedMe()?.handle === handle.toLowerCase();
+      let [d, pm, people] = await Promise.all([api(path + (mine ? '?as=guest' : '')), import('./profile.js'), import('./people.js')]);
+      if (d.own && !mine) d = await api(path + '?as=guest');
       if (!alive) return;
-      let following = d.following;
-      const followBtn = h('button', { class: 'btn small follow-btn', onClick: () => requireSignIn(t('signInToFollow'), async () => {
-        followBtn.disabled = true;
-        try {
-          const r = await api(`/api/users/${handle}/follow`, { method: 'POST', body: { on: !following } });
-          following = r.following; paintFollow(); haptic(10);
-          const n = main.querySelector('.profile-stats span:nth-child(2) strong');
-          if (n) n.textContent = nf(r.followers);
-        } catch (e) { toast(errorText(e)); }
-        followBtn.disabled = false;
-      }) });
-      const paintFollow = () => { fill(followBtn, icon(following ? 'check' : 'plus', 16), t(following ? 'followingBtn' : 'follow')); followBtn.classList.toggle('primary', !following); followBtn.setAttribute('aria-pressed', String(following)); };
-      paintFollow();
-      fill(main, 
-        profileHeader(d.user, d.stats, h('div', { class: 'row center-row' },
-          d.own ? h('button', { class: 'btn small', onClick: () => editProfileSheet(cachedMe() || d.user, () => ctx.go('#/u/' + (cachedMe()?.handle || handle))) }, icon('pen', 16), t('editProfile')) : followBtn,
-          d.canModerate && d.user.id && !d.own ? h('button', { class: 'btn small', onClick: () => openAdmin((m) => m.userCard(d.user.id, ctx)) }, icon('shield', 16), t('modPanel')) : null),
-          d.journey || null),
-        booksList(d.books, ctx, t('booksTitle')) || h('p', { class: 'muted center', text: t('noBooksYet') }));
-      stagger(main.querySelectorAll('.profile-head > *, .pcard'), 12);
+      const u = { ...d.user, relation: d.relation };
+      // Друзья открыты смотрящему — число друзей открывает их список
+      const friendsOpen = d.widgets?.friends && !d.widgets.friends.locked && d.stats?.friends ? () => people.userFriendsSheet(d.user, ctx) : null;
+      const actions = h('div', { class: 'row center-row profile-acts' },
+        d.own ? h('button', { class: 'btn small', onClick: () => editProfileSheet(cachedMe() || d.user, () => ctx.go('#/u/' + (cachedMe()?.handle || handle))) }, icon('pen', 16), t('editProfile'))
+          : people.friendButton(u, { onChange: () => load() }),
+        d.canModerate && d.user.id && !d.own ? h('button', { class: 'btn small', onClick: () => openAdmin((m) => m.userCard(d.user.id, ctx)) }, icon('shield', 16), t('modPanel')) : null);
+      const note = d.relation === 'incoming' ? h('p', { class: 'fr-note' }, icon('userPlus', 16), t('frIncoming', { name: d.user.name }))
+        : d.own ? h('button', { class: 'fr-note as-guest', onClick: () => people.privacySheet() }, icon('eye', 16), t('pfAsGuest')) : null;
+      const P = pm.fromServer(d);
+      fill(main,
+        profileHeader(d.user, statsRow(socialStats(d, friendsOpen)), actions, d.journey || null, null, note),
+        P ? pm.profileWidgets(P, ctx) : null,
+        booksList(d.books, ctx, t('booksTitle')));
+      if (first) { stagger(main.querySelectorAll('.profile-head > *, .pw'), 12); first = false; }
     } catch (e) { if (alive) fill(main, stateEl(e, load)); }
   }
   return { cleanup: () => { alive = false; } };
@@ -676,6 +693,8 @@ export function renderMe(root, ctx, { animate = false } = {}) {
   const offAuth = onAuth(() => { if (alive) paint(); });
   const offCloud = onCloud(() => { if (alive) paintCloud(); });
   const cloudBox = h('section', { class: 'cloud-card' });
+  // Прошлые виджеты и ответ сервера: при перерисовке (вход, приватность, обновление) страница не прыгает
+  let paintSeq = 0, lastWidgets = null, lastServer = null;
 
   function paint() {
     const me = cachedMe();
@@ -694,8 +713,16 @@ export function renderMe(root, ctx, { animate = false } = {}) {
     }
     const mine = h('div');
     const until = me.banned && me.banned < 4102444800 ? new Date(me.banned * 1000).toLocaleDateString(lang) : '';
-    fill(main, 
-      profileHeader(me, null, h('div', { class: 'row center-row' },
+    const people = () => import('./people.js');
+    const statsEl = h('div', { class: 'profile-stats', hidden: true });
+    const showServer = (d) => {
+      fill(mine, booksList(d.books, ctx, t('myPublications')) || '');
+      fill(statsEl, ...statsRow(socialStats(d, d.stats?.friends ? () => people().then((m) => m.friendsSheet(ctx)) : null)).childNodes);
+      statsEl.hidden = false;
+    };
+    const widgetsSlot = h('div', { class: 'pw-slot me-widgets' }, lastServer?.user?.handle === me.handle ? lastWidgets : null);
+    fill(main,
+      profileHeader(me, statsEl, h('div', { class: 'row center-row profile-acts' },
         h('button', { class: 'btn small', onClick: () => editProfileSheet(me, () => paint()) }, icon('pen', 16), t('editProfile')),
         h('button', { class: 'btn small', onClick: () => ctx.go('#/u/' + me.handle) }, icon('eye', 16), t('publicPage'))),
         { level: journey().level, title: shownTitle() }, () => ctx.go('#/journey')),
@@ -703,10 +730,12 @@ export function renderMe(root, ctx, { animate = false } = {}) {
         h('p', { text: until ? t('bannedText', { d: until }) : t('bannedTextForever') }),
         me.banReason ? h('p', { text: t('banReason', { r: me.banReason }) }) : null,
         h('p', { class: 'muted small', text: t('bannedContact', { email: CONFIG.supportEmail }) })) : null,
+      widgetsSlot,
       me.isAdmin ? h('section', { class: 'group' }, h('button', { class: 'group-row mod-row', onClick: () => ctx.go('#/admin') }, icon('shield'), t('modPanel'), h('span', { class: 'chev', text: '›' }))) : null,
       h('section', { class: 'group' },
         h('button', { class: 'group-row', onClick: () => notesSheet(ctx) }, icon('bell'), t('notifications'), me.unread ? h('span', { class: 'count', text: String(me.unread) }) : null, h('span', { class: 'chev', text: '›' })),
-        h('button', { class: 'group-row', onClick: () => followingSheet(ctx) }, icon('users'), t('followingTitle'), h('span', { class: 'chev', text: '›' }))),
+        h('button', { class: 'group-row me-friends', onClick: () => people().then((m) => m.friendsSheet(ctx)) }, icon('users'), t('frFriends'), me.requests ? h('span', { class: 'count', text: String(me.requests) }) : null, h('span', { class: 'chev', text: '›' })),
+        h('button', { class: 'group-row me-privacy', onClick: () => people().then((m) => m.privacySheet()) }, icon('lock'), t('pvTitle'), h('span', { class: 'chev', text: '›' }))),
       cloudBox,
       mine,
       h('section', { class: 'group' },
@@ -721,10 +750,27 @@ export function renderMe(root, ctx, { animate = false } = {}) {
           try { await api('/api/me', { method: 'DELETE' }); setMe(null); toast(t('accountDeleted')); } catch (e) { toast(errorText(e)); }
         } }, icon('trash'), t('deleteAccount'))),
       h('p', { class: 'muted small center', text: t('passkeyFooter') }));
+    if (lastServer?.user?.handle === me.handle) showServer(lastServer);
     paintCloud();
     if (animate) { stagger(main.children, 8); animate = false; }
-    // Мои публикации
-    api('/api/users/' + me.handle).then((d) => { if (alive) fill(mine, booksList(d.books, ctx, t('myPublications')) || ''); }).catch(() => {});
+    // Виджеты — из того, что на устройстве (сразу), друзья, цифры и мои публикации — с сервера
+    const my = ++paintSeq;
+    let widgets = null, server = null;
+    import('./profile.js').then(async (pm) => {
+      const P = await pm.fromLocal(me);
+      if (!alive || my !== paintSeq) return;
+      widgets = pm.profileWidgets(P, ctx, { priv: me.privacy });
+      const known = server || (lastServer?.user?.handle === me.handle ? lastServer : null);
+      if (known) widgets.setFriends(known.widgets?.friends || null, me.privacy);
+      fill(widgetsSlot, widgets);
+      lastWidgets = widgets;
+    }).catch((e) => console.warn('profile widgets', e));
+    api('/api/users/' + me.handle).then((d) => {
+      if (!alive || my !== paintSeq) return;
+      server = lastServer = d;
+      showServer(d);
+      widgets?.setFriends(d.widgets?.friends || null, me.privacy);
+    }).catch(() => {});
   }
 
   function paintCloud() {
@@ -756,19 +802,4 @@ export function renderMe(root, ctx, { animate = false } = {}) {
   setRefresh(main, async () => { await refreshMe(); if (alive && cachedMe()) syncNow(); });
   refreshMe().then(() => { if (alive) { paint(); if (cachedMe()) syncNow(); } });
   return { cleanup: () => { alive = false; offAuth(); offCloud(); } };
-}
-
-/** На кого я подписан */
-function followingSheet(ctx) {
-  const body = h('div', { class: 'menu' }, h('h3', { class: 'sheet-title', text: t('followingTitle') }), h('div', { class: 'pbook-loading' }, h('span', { class: 'spinner' })));
-  const s = sheet(body, { tall: true, label: t('followingTitle') });
-  (async function load() {
-    try {
-      const d = await api('/api/me/following');
-      fill(body, h('h3', { class: 'sheet-title', text: t('followingTitle') }),
-        d.users.length ? null : h('div', { class: 'pstate' }, h('div', { class: 'empty-ic' }, icon('users', 36)), h('h2', { text: t('followingEmpty') }), h('p', { class: 'muted', text: t('feedEmptyText') })),
-        ...d.users.map((u) => h('button', { class: 'owner-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/u/' + u.handle), 200); } },
-          avatarEl(u, 38), h('span', {}, nameEl(u), h('small', { class: 'muted', text: `@${u.handle} · ${nf(u.followers)} ${t('followersN')}` })), h('span', { class: 'chev', text: '›' }))));
-    } catch (e) { fill(body, stateEl(e, load)); }
-  })();
 }

@@ -41,7 +41,7 @@ async function device(name, { ua = UA.chrome, width = 412, height = 915, dpr = 2
     window.__fixaNoVT = true;
     window.__csp = window.__csp || [];
     document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-    if (onboarded && !localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true })); localStorage.setItem('fixa.whatsnew', '2');
+    if (onboarded && !localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true })); localStorage.setItem('fixa.whatsnew', '2.1');
     if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
     if (standalone) Object.defineProperty(navigator, 'standalone', { get: () => true });
   }, { onboarded, standalone });

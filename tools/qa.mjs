@@ -19,6 +19,7 @@ await page.addInitScript(([lang, setup]) => {
   if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true, ...(setup.settings || {}) }));
   localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
   localStorage.setItem('fixa.installDismissed', '1');
+  if (!setup.whatsnew) localStorage.setItem('fixa.whatsnew', '2.1');
   if (setup.stats && !localStorage.getItem('fixa.stats.seeded')) { localStorage.setItem('fixa.stats', JSON.stringify(setup.stats)); localStorage.setItem('fixa.stats.seeded', '1'); }
   if (setup.journey && !localStorage.getItem('fixa.journey.seeded')) { localStorage.setItem('fixa.journey', JSON.stringify(setup.journey)); localStorage.setItem('fixa.journey.seeded', '1'); }
 }, [lang, setup]);

@@ -427,6 +427,7 @@ export function syncJourney() {
     }
     // Сервер считает опыт и по статистике — она уходит первой
     try { const m = await import('./cloud.js'); await m.pushStats(); } catch {}
+    for (const p of parts) await p.prepare?.();
     let res = null;
     const skipped = new Set(); // сервер не принял (например, лимит) — не повторяем в этот раз
     const pending = () => reads.filter((r) => r.dirty && !skipped.has(r.id));

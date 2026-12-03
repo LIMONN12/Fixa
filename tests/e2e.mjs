@@ -585,7 +585,7 @@ await sp.addInitScript(() => {
   days[key(0)] = { ms: 15 * 60000 - 3000, words: 3000, pages: 20, flow: 0 };
   localStorage.setItem('fixa.stats', JSON.stringify({ v: 1, days, goalMin: 15, booksFinished: 0, unlocked: {}, tests: [], flowBest: 0, flags: {}, bestStreak: 0, librarySize: 0 }));
   localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
-  localStorage.setItem('fixa.whatsnew', '2');
+  localStorage.setItem('fixa.whatsnew', '2.1');
   localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
 });
 const hexToRgb = (hex) => { const n = parseInt(hex.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };

@@ -5,7 +5,7 @@
 import { out, readBody, limit, requireUser, clampInt, CTRL } from './core.js';
 import { computeJourney, GENRES, TITLES } from '../public/js/journey-rules.js';
 import { cleanLook, cleanLib } from '../public/js/items.js';
-import { cleanTrack, MAX_TRACKS } from '../public/js/track-rules.js';
+import { cleanTrack, MAX_TRACKS, FORMATS, CAT_RE } from '../public/js/track-rules.js';
 
 const DAY_MS = 864e5;
 const MAX_READS = 5000;   // прочтений на профиль
@@ -73,6 +73,37 @@ export function cleanShelves(x) {
   return { list, at };
 }
 
+/**
+ * «Сейчас читаю» для профиля: до четырёх книг (название, автор, процент, формат, обложка Open Library).
+ * Приложение присылает список целиком при синхронизации; если человек скрыл его от всех — пустой.
+ */
+export function cleanNow(x) {
+  if (!x || typeof x !== 'object' || !Array.isArray(x.list)) return null;
+  const at = int(x.at, 0, Date.now() + DAY_MS);
+  const list = [];
+  for (const it of x.list.slice(0, 8)) {
+    if (!it || typeof it !== 'object') continue;
+    const title = str(it.title, 200);
+    if (!title) continue;
+    list.push({
+      key: typeof it.key === 'string' && /^h[0-9a-f]{8}$/.test(it.key) ? it.key : '',
+      title, author: str(it.author, 200), pct: int(it.pct, 0, 100),
+      fmt: it.fmt === 'fixa' || FORMATS.includes(it.fmt) ? it.fmt : 'fixa',
+      cover: int(it.cover, 0, 2e9), cat: typeof it.cat === 'string' && CAT_RE.test(it.cat) ? it.cat : '',
+    });
+    if (list.length >= 4) break;
+  }
+  return { list, at };
+}
+
+/** Цифры для чужого профиля: книг на Витрине, дней с книгой, лучшая серия, последний день чтения */
+function publicSummary(days, reads, j) {
+  const on = Object.entries(days && typeof days === 'object' ? days : {})
+    .filter(([k, d]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && d && typeof d === 'object' && (Number(d.ms) || 0) + (Number(d.pm) || 0) >= 60000)
+    .map(([k]) => k).sort();
+  return { books: new Set(reads.map((r) => r.key)).size, days: on.length, streak: j.summary?.bestStreak || 0, last: on[on.length - 1] || '' };
+}
+
 const NEXT_SEQ = '(SELECT COALESCE(MAX(seq), 0) + 1 FROM reads)';
 
 /**
@@ -105,8 +136,10 @@ export async function recompute(c, userId, chosen, shelves, extra = {}) {
   const newer = (incoming, old) => (incoming && incoming.at > (old?.at || 0) ? incoming : old || null);
   const look = newer(extra.look, prev.look && typeof prev.look === 'object' ? cleanLook(prev.look) : null);
   const lib = newer(extra.lib, prev.lib && Array.isArray(prev.lib.list) ? cleanLib(prev.lib) : null);
+  const nowReading = newer(extra.now, prev.now && Array.isArray(prev.now.list) ? cleanNow(prev.now) : null);
+  const pub = publicSummary(s.days, reads, j);
   await c.db.prepare('INSERT INTO journey (user_id, xp, level, title, data, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(user_id) DO UPDATE SET xp = ?2, level = ?3, title = ?4, data = ?5, updated = ?6')
-    .bind(userId, j.xp, j.level, title, JSON.stringify({ chosen: pick, unlocked: j.unlocked, breakdown: j.breakdown, shelves: keep, look, lib }), Date.now()).run();
+    .bind(userId, j.xp, j.level, title, JSON.stringify({ chosen: pick, unlocked: j.unlocked, breakdown: j.breakdown, shelves: keep, look, lib, now: nowReading, pub }), Date.now()).run();
   return { journey: { xp: j.xp, level: j.level, title, chosen: pick, cur: j.cur, next: j.next, titles: j.titles, unlocked: j.unlocked, breakdown: j.breakdown }, shelves: keep, look, lib };
 }
 
@@ -204,7 +237,7 @@ async function putJourney(c) {
   }
   const tr = Array.isArray(body.tracks) ? await putTracks(c, body.tracks, t) : { tAccepted: [], tSkipped: [] };
   const chosen = 'title' in body ? (typeof body.title === 'string' && TITLES.some((x) => x.id === body.title) ? body.title : '') : undefined;
-  const { journey, shelves, look, lib } = await recompute(c, c.user.id, chosen, cleanShelves(body.shelves), { look: cleanLook(body.look), lib: cleanLib(body.lib) });
+  const { journey, shelves, look, lib } = await recompute(c, c.user.id, chosen, cleanShelves(body.shelves), { look: cleanLook(body.look), lib: cleanLib(body.lib), now: cleanNow(body.now) });
   const since = clampInt(body.since || 0, 0, 1e15);
   const tsince = clampInt(body.tsince || 0, 0, 1e15);
   return out(c, { journey, shelves, look, lib, accepted, rejected, skipped, ...tr, ...(await changedSince(c, since)), ...(await tracksSince(c, tsince)) });

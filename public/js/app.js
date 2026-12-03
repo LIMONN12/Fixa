@@ -1,6 +1,7 @@
 import { h, icon, sheet, toast, toastAction, haptic, stagger, leaveSheetRoute } from './ui.js';
 import { t, nf, pl, lang, setLang, LANGS } from './i18n.js';
 import './v2-i18n.js';
+import './social-i18n.js';
 import { countWords, bionicFragment } from './bionic.js';
 import { settings, setSetting, onSettings } from './settings.js';
 import { applyLook, syncThemeColor } from './look.js';
@@ -352,7 +353,7 @@ function settingsSheet(back = '#/') {
         h('input', { type: 'checkbox', role: 'switch', checked: settings.haptics !== false, onChange: (e) => { setSetting('haptics', e.target.checked); if (e.target.checked) haptic(12); } })) : null),
     h('section', { class: 'group' },
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/me/help'), 220); } }, icon('compass'), t('helpTitle'), h('span', { class: 'chev', text: '›' })),
-      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => whatsNewSheet(ctx), 220); } }, icon('sparkle'), t('wnRow'), h('span', { class: 'chev', text: '›' })),
+      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => whatsNewSheet(ctx, { all: true }), 220); } }, icon('sparkle'), t('wnRow'), h('span', { class: 'chev', text: '›' })),
       h('a', { class: 'group-row', href: legalUrl(CONFIG.privacyUrl), target: '_blank', rel: 'noopener' }, t('privacy')),
       h('a', { class: 'group-row', href: legalUrl(CONFIG.termsUrl), target: '_blank', rel: 'noopener' }, t('terms'))),
     h('p', { class: 'muted small center', text: 'Fixa · v' + CONFIG.version + ' · ' + t('freeForever') }));
@@ -494,7 +495,7 @@ function onboarding() {
 }
 
 // ---------------- «Что нового» ----------------
-// Один раз — тем, кто пользовался Fixa до 2.0 (не в читалке и не поверх других листов)
+// Один раз — тем, кто пользовался Fixa до этой версии (не в читалке и не поверх других листов)
 let wnTimer = 0;
 function maybeWhatsNew() {
   if (!settings.onboarded || whatsNewSeen()) return;

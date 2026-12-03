@@ -158,7 +158,7 @@ test('поиск по названию: Клуб Fixa и Open Library, назв�
   assert.equal(lp.pages, 112);
   assert.equal(lp.cover, 501);
   assert.equal(lp.year, 1943);
-  assert.match(olQueries[0].ua, /^Fixa\/2\.0 \(\+https:\/\/fixareading\.com; hello@fixa\.test\)$/);
+  assert.match(olQueries[0].ua, /^Fixa\/2\.1 \(\+https:\/\/fixareading\.com; hello@fixa\.test\)$/);
   assert.equal(olQueries[0].lang, 'ru');
   // Английский интерфейс — английское издание
   const en = await anon.call('GET', '/api/catalog/search?q=hobbit&lang=en');

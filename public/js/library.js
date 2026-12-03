@@ -9,7 +9,8 @@ import { totals, onStats } from './stats.js';
 import { goalCard } from './statsui.js';
 import { pressable } from './views.js';
 import { state as jstate, touch, onJourney, saveLocal } from './journey.js';
-import { initTracks, allTracks, onTracks, trackShare } from './tracks.js';
+import { initTracks, allTracks, onTracks, trackShare, docStatus } from './tracks.js';
+export { docStatus };
 import { trackSheet, logSheet, formatBadge, progressLabel, trackCover, timerBar } from './tracker.js';
 import { addBookSheet } from './addbook.js';
 import { startState, setLibraryCount, look, itemsOf, isUnlocked, condText, byId, onStart } from './cosmetics.js';
@@ -20,15 +21,6 @@ import { GENRES } from './journey-rules.js';
 export const STATUS_ORDER = ['reading', 'want', 'paused', 'done'];
 const SHELF_ICON = { heart: 'heart', star: 'star', snow: 'snowflake', leaf: 'leaf', moon: 'moon', sun: 'sun', crown: 'crown', key: 'key', cup: 'cup', feather: 'feather', flame: 'flame', gem: 'gem', check: 'check' };
 const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
-
-/** Статус книги с файлом: что выбрал человек (отложено, хочу) — пока он её снова не открыл; иначе по чтению */
-export function docStatus(d) {
-  const at = d.statusAt || 0;
-  if ((d.status === 'paused' || d.status === 'want') && !((d.lastOpenedAt || 0) > at)) return d.status;
-  if (d.finishedAt || (d.progress || 0) >= 0.98) return 'done';
-  if (d.lastOpenedAt) return 'reading';
-  return 'want';
-}
 
 /** Книги с файлом и без файла — в одном виде */
 export function libraryItems(docs, tracks = allTracks()) {

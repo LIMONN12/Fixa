@@ -19,7 +19,7 @@ function art(markup, cls = '') {
 const dayMs = (d) => (+d?.ms || 0) + (+d?.pm || 0);
 
 /** Сколько дней назад читали (0 — сегодня, null — ни разу) */
-function lastReadAgo() {
+export function lastReadAgo() {
   const today = dayNum(dayKey());
   let best = null;
   for (const [k, d] of Object.entries(stats.days || {})) {

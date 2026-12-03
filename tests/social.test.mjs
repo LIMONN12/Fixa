@@ -484,7 +484,7 @@ test('старая база обновляется сама: новые стол
   assert.deepEqual(list.data.books.map((b) => [b.title, b.genre, b.comments]), [['Старая книга', '', 0]]);
   const cols = (tbl) => DB.raw.prepare(`PRAGMA table_info(${tbl})`).all().map((c) => c.name);
   assert.ok(cols('users').includes('banned') && cols('sessions').includes('last_seen') && cols('books').includes('featured') && cols('reports').includes('ip'));
-  assert.equal(DB.raw.prepare("SELECT v FROM meta WHERE k = 'schema_v'").get().v, '4');
+  assert.equal(DB.raw.prepare("SELECT v FROM meta WHERE k = 'schema_v'").get().v, '5');
   // Обновление, оборванное посередине (часть столбцов уже есть), доделывается
   const half = createD1();
   half.raw.exec(`

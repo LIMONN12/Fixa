@@ -153,8 +153,25 @@ export const requireActive = (c) => { requireUser(c); if (c.user.banned > now())
 export const background = async (c, p) => { if (c.ctx?.waitUntil) c.ctx.waitUntil(p.catch(() => {})); else await p.catch(() => {}); };
 
 export const pubUser = (u) => ({ handle: u.handle, name: u.name, bio: u.bio, avatar: u.avatar, color: u.color, created: u.created, staff: u.is_admin > 0 || undefined });
+
+// ---------------- Приватность профиля ----------------
+// Кто видит Витрину (прочитанное), «Сейчас читаю» и список друзей: все, друзья или только сам человек.
+// Огонёк, уровень, достижения и цифры видны всем. find — показывать ли человека в поиске людей.
+export const PRIVACY_KEYS = ['shelf', 'reading', 'friends'];
+export const PRIVACY_LEVELS = ['all', 'friends', 'me'];
+export function privacyOf(u) {
+  let p = {};
+  try { p = JSON.parse(u?.privacy || '{}') || {}; } catch {}
+  const res = {};
+  for (const k of PRIVACY_KEYS) res[k] = PRIVACY_LEVELS.includes(p[k]) ? p[k] : 'friends';
+  res.find = u?.findable !== 0;
+  return res;
+}
+/** Строка для поиска людей: ник и имя в нижнем регистре (ё → е) */
+export const userSearch = (handle, name) => `${handle} ${name}`.normalize('NFC').toLowerCase().replace(/ё/g, 'е');
+
 export const meUser = (u, c) => ({
-  ...pubUser(u), id: u.id, isAdmin: u.is_admin > 0, role: u.is_admin === 1 ? 'admin' : u.is_admin === 2 ? 'mod' : 'user',
+  ...pubUser(u), id: u.id, isAdmin: u.is_admin > 0, role: u.is_admin === 1 ? 'admin' : u.is_admin === 2 ? 'mod' : 'user', privacy: privacyOf(u),
   storage: u.storage, quota: quota(c.env, c.site, u), adminAvailable: !!c.env.ADMIN_TOKEN,
   banned: u.banned > now() ? u.banned : 0, banReason: u.banned > now() ? u.ban_reason : '', muted: u.muted > now() ? u.muted : 0,
 });

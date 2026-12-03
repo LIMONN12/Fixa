@@ -3,10 +3,11 @@
 import { ensureSchema } from './schema.js';
 import { b64u, sha256, verifyRegistration, verifyAssertion, AuthError } from './webauthn.js';
 import {
-  DAY, SESSION_DAYS, MAX_BOOK, CHUNK, REPORTS_TO_HIDE, REASONS, RESERVED, AVATARS, HttpError, now, rid, hex, hashHex, quota, storageCap, MAX_IP_UPLOAD, MAX_LIST_OFFSET, clampInt, randomOf, bytesOf, concatBytes, out, CTRL, text, cleanHandle, getCookie, sessionCookie, readBody, limit, checkCapacity, gzipStart, isGzip, requireUser, requireAdmin, background, pubUser, meUser, BOOK_COLS, bookOut, bookRow, canRead, deleteBookStmts, isUnique, FOREVER, isStaff, requireMod, requireActive, deleteUserStmts, getSite, publicSite, isBlocked, logEvent, bump, visit, flushMeters, uaLabel, countryOf, dayOf, cleanup, GENRES, likePattern, bookBytes, imageInfo, coverOk, MAX_COVER_S, MAX_COVER_L,
+  DAY, SESSION_DAYS, MAX_BOOK, CHUNK, REPORTS_TO_HIDE, REASONS, RESERVED, AVATARS, HttpError, now, rid, hex, hashHex, quota, storageCap, MAX_IP_UPLOAD, MAX_LIST_OFFSET, clampInt, randomOf, bytesOf, concatBytes, out, CTRL, text, cleanHandle, getCookie, sessionCookie, readBody, limit, checkCapacity, gzipStart, isGzip, requireUser, requireAdmin, background, pubUser, meUser, BOOK_COLS, bookOut, bookRow, canRead, deleteBookStmts, isUnique, FOREVER, isStaff, requireMod, requireActive, deleteUserStmts, getSite, publicSite, isBlocked, logEvent, bump, visit, flushMeters, uaLabel, countryOf, dayOf, cleanup, GENRES, likePattern, bookBytes, imageInfo, coverOk, MAX_COVER_S, MAX_COVER_L, userSearch,
 } from './core.js';
 export { HttpError, AVATARS };
 import { socialRoutes, unreadNotes } from './social.js';
+import { friendsRoutes, mergePrivacy, profileExtra, incomingCount } from './friends.js';
 import { adminRoutes } from './admin.js';
 import { journeyRoutes, publicJourney } from './journey.js';
 import { catalogRoutes } from './catalog.js';
@@ -85,8 +86,8 @@ async function authVerify(c) {
     }
     try {
       await c.db.batch([
-        c.db.prepare('INSERT INTO users (id, handle, name, avatar, color, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
-          .bind(data.userId, data.handle, data.name, randomOf(AVATARS), crypto.getRandomValues(new Uint8Array(1))[0] % 12, t),
+        c.db.prepare('INSERT INTO users (id, handle, name, avatar, color, created, search) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
+          .bind(data.userId, data.handle, data.name, randomOf(AVATARS), crypto.getRandomValues(new Uint8Array(1))[0] % 12, t, userSearch(data.handle, data.name)),
         credStmt,
       ]);
     } catch (e) {
@@ -121,7 +122,7 @@ async function logout(c) {
 async function getMe(c) {
   requireUser(c);
   const keys = await c.db.prepare('SELECT COUNT(*) AS n FROM credentials WHERE user_id = ?1').bind(c.user.id).first();
-  return out(c, { user: { ...meUser(c.user, c), passkeys: keys?.n || 0 } });
+  return out(c, { user: { ...meUser(c.user, c), passkeys: keys?.n || 0, requests: await incomingCount(c) } });
 }
 
 async function updateMe(c) {
@@ -136,9 +137,10 @@ async function updateMe(c) {
     u.handle = cleanHandle(b.handle);
     if (await c.db.prepare('SELECT 1 FROM users WHERE handle = ?1').bind(u.handle).first()) throw new HttpError(409, 'handle_taken');
   }
+  if ('privacy' in b) Object.assign(u, mergePrivacy(u, b.privacy));
   try {
-    await c.db.prepare('UPDATE users SET name = ?1, bio = ?2, avatar = ?3, color = ?4, handle = ?5 WHERE id = ?6')
-      .bind(u.name, u.bio, u.avatar, u.color, u.handle, u.id).run();
+    await c.db.prepare('UPDATE users SET name = ?1, bio = ?2, avatar = ?3, color = ?4, handle = ?5, privacy = ?7, findable = ?8, search = ?9 WHERE id = ?6')
+      .bind(u.name, u.bio, u.avatar, u.color, u.handle, u.id, u.privacy || '', u.findable === 0 ? 0 : 1, userSearch(u.handle, u.name)).run();
   } catch (e) { if (isUnique(e)) throw new HttpError(409, 'handle_taken'); throw e; }
   return out(c, { user: meUser(u, c) });
 }
@@ -162,9 +164,13 @@ async function getUser(c, handle) {
   const stats = rows.reduce((s, r) => ({ books: s.books + 1, likes: s.likes + r.likes, downloads: s.downloads + r.downloads }), { books: 0, likes: 0, downloads: 0 });
   stats.followers = u.followers || 0;
   const following = c.user && !own ? !!(await c.db.prepare('SELECT 1 FROM follows WHERE user_id = ?1 AND target = ?2').bind(c.user.id, u.id).first()) : false;
-  // Уровень и звание «Пути читателя» (сами прочтения другим не показываются)
+  // Уровень и звание «Пути читателя»; Огонёк, достижения, цифры — всем, Витрина, «Сейчас читаю»
+  // и друзья — как выбрал сам человек (по умолчанию — друзьям)
   const journey = hidden ? null : await publicJourney(c, u.id);
-  return out(c, { user: { ...pubUser(u), id: isStaff(c.user) ? u.id : undefined }, books: rows.map(bookOut), stats, own, following, canModerate: isStaff(c.user) || undefined, journey });
+  const extra = await profileExtra(c, u, own, hidden);
+  stats.friends = extra.friends;
+  stats.subscribers = Math.max(0, stats.followers - extra.friends);
+  return out(c, { user: { ...pubUser(u), id: isStaff(c.user) ? u.id : undefined }, books: rows.map(bookOut), stats, own, following, canModerate: isStaff(c.user) || undefined, journey, ...extra });
 }
 
 // ---------------- Книги ----------------
@@ -560,7 +566,7 @@ async function adminClaim(c) {
 }
 
 async function status(c) {
-  return out(c, { ok: true, user: c.user ? { ...meUser(c.user, c), unread: await unreadNotes(c) } : null, site: publicSite(c.site) });
+  return out(c, { ok: true, user: c.user ? { ...meUser(c.user, c), unread: await unreadNotes(c), requests: await incomingCount(c) } : null, site: publicSite(c.site) });
 }
 
 const ID = '([\\w-]{6,32})';
@@ -594,6 +600,7 @@ const ROUTES = [
   ['POST', new RegExp(`^/api/books/${ID}/save$`), saveToLibrary],
   ['POST', /^\/api\/admin\/claim$/, adminClaim],
   ...socialRoutes,
+  ...friendsRoutes,
   ...journeyRoutes,
   ...catalogRoutes,
   ...adminRoutes,

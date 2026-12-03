@@ -35,7 +35,7 @@ await page.addInitScript(() => {
   window.__csp = [];
   document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
   if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
-  localStorage.setItem('fixa.whatsnew', '2');
+  localStorage.setItem('fixa.whatsnew', '2.1');
   if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
   localStorage.setItem('fixa.installDismissed', '1');
 });

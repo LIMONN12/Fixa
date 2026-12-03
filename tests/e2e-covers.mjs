@@ -39,7 +39,7 @@ async function device(name, { width = 390, height = 844, theme = 'dark' } = {}) 
     window.__fixaNoVT = true;
     window.__csp = window.__csp || [];
     document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-    if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true, theme })); localStorage.setItem('fixa.whatsnew', '2');
+    if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true, theme })); localStorage.setItem('fixa.whatsnew', '2.1');
     if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
   }, theme);
   const cdp = await ctx.newCDPSession(page);

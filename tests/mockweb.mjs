@@ -3,15 +3,17 @@ import { deflateSync, crc32 } from 'node:zlib';
 // Фейковые сайты для теста импорта по ссылке (хосты *.example) и Open Library (поиск по названию, обложки)
 export const OL_BOOKS = [
   { key: '/works/OL1001W', title: 'Le Petit Prince', author_name: ['Antoine de Saint-Exupéry'], first_publish_year: 1943, number_of_pages_median: 112, cover_i: 501, language: ['fre', 'rus', 'eng', 'ukr'], edition_count: 900,
-    ed: { rus: 'Маленький принц', ukr: 'Маленький принц', eng: 'The Little Prince' } },
+    subjects: ['juvenile fiction', 'fantasy', 'classic literature'], ed: { rus: 'Маленький принц', ukr: 'Маленький принц', eng: 'The Little Prince' } },
   { key: '/works/OL1002W', title: 'The Hobbit', author_name: ['J.R.R. Tolkien'], first_publish_year: 1937, number_of_pages_median: 310, cover_i: 502, language: ['eng', 'rus'], edition_count: 600,
-    ed: { rus: 'Хоббит, или Туда и обратно', eng: 'The Hobbit' } },
+    subjects: ['fantasy', 'adventure stories', 'juvenile fiction'], ed: { rus: 'Хоббит, или Туда и обратно', eng: 'The Hobbit' } },
   { key: '/works/OL1003W', title: 'Сто лет одиночества', author_name: ['Gabriel García Márquez'], first_publish_year: 1967, number_of_pages_median: 448, cover_i: 503, language: ['spa', 'rus', 'eng'], edition_count: 300,
-    ed: { rus: 'Сто лет одиночества', eng: 'One Hundred Years of Solitude' } },
+    subjects: ['classic literature', 'love stories'], ed: { rus: 'Сто лет одиночества', eng: 'One Hundred Years of Solitude' } },
   { key: '/works/OL1004W', title: 'Мастер и Маргарита', author_name: ['Михаил Булгаков'], first_publish_year: 1967, number_of_pages_median: 480, cover_i: 504, language: ['rus', 'eng', 'ukr'], edition_count: 200,
-    ed: { rus: 'Мастер и Маргарита', ukr: 'Майстер і Маргарита', eng: 'The Master and Margarita' } },
+    subjects: ['classic literature', 'fantasy', 'love stories'], ed: { rus: 'Мастер и Маргарита', ukr: 'Майстер і Маргарита', eng: 'The Master and Margarita' } },
   { key: '/works/OL1005W', title: 'Dune', author_name: ['Frank Herbert'], first_publish_year: 1965, number_of_pages_median: 604, cover_i: 0, language: ['eng', 'rus'], edition_count: 250,
-    ed: { rus: 'Дюна', eng: 'Dune' } },
+    subjects: ['science fiction', 'adventure stories'], ed: { rus: 'Дюна', eng: 'Dune' } },
+  { key: '/works/OL1006W', title: 'A Wizard of Earthsea', author_name: ['Ursula K. Le Guin'], first_publish_year: 1968, number_of_pages_median: 205, cover_i: 506, language: ['eng'], edition_count: 150,
+    subjects: ['fantasy', 'juvenile fiction'], ed: { eng: 'A Wizard of Earthsea' } },
 ];
 export const olQueries = [];
 const LANG3 = { ru: 'rus', uk: 'ukr', en: 'eng' };
@@ -38,10 +40,14 @@ export function installMockWeb(realFetch = globalThis.fetch) {
     if (url.hostname === 'openlibrary.org' && url.pathname === '/search.json') {
       const q = fold(url.searchParams.get('q') || '');
       const lang = url.searchParams.get('lang') || 'en';
-      olQueries.push({ q, lang, ua: new Headers(init.headers || {}).get('User-Agent') || '' });
-      if (q.includes('ошибка')) return new Response('oops', { status: 500 });
-      const docs = OL_BOOKS.filter((b) => [b.title, ...Object.values(b.ed), ...b.author_name].some((x) => fold(x).includes(q) || q.split(' ').every((w) => fold(x).includes(w))))
-        .map(({ ed, ...b }) => ({ ...b, editions: { numFound: 1, start: 0, docs: [{ key: '/books/' + b.key.slice(7, -1) + 'M', title: ed[LANG3[lang]] || b.title, language: [ed[LANG3[lang]] ? LANG3[lang] : b.language[0]] }] } }));
+      olQueries.push({ q, lang, sort: url.searchParams.get('sort') || '', ua: new Headers(init.headers || {}).get('User-Agent') || '' });
+      if (q.includes('ошибка') || q.includes('subject:poetry')) return new Response('oops', { status: 500 });
+      // Подборки по теме: subject:"…" [and language:xxx], самые издаваемые — первыми
+      const sm = /^subject:(?:"([^"]+)"|(\S+))(?: and language:(\w{3}))?$/.exec(q);
+      const found = sm
+        ? OL_BOOKS.filter((b) => b.subjects.includes(sm[1] || sm[2]) && (!sm[3] || b.language.includes(sm[3]))).sort((a, b) => b.edition_count - a.edition_count)
+        : OL_BOOKS.filter((b) => [b.title, ...Object.values(b.ed), ...b.author_name].some((x) => fold(x).includes(q) || q.split(' ').every((w) => fold(x).includes(w))));
+      const docs = found.map(({ ed, subjects, ...b }) => ({ ...b, editions: { numFound: 1, start: 0, docs: [{ key: '/books/' + b.key.slice(7, -1) + 'M', title: ed[LANG3[lang]] || b.title, language: [ed[LANG3[lang]] ? LANG3[lang] : b.language[0]] }] } }));
       return new Response(JSON.stringify({ numFound: docs.length, start: 0, docs }), { headers: { 'Content-Type': 'application/json' } });
     }
     if (url.hostname === 'covers.openlibrary.org') {
