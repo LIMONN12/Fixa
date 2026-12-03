@@ -13,7 +13,15 @@ export const DEFAULTS = {
   wpm: 350, onboarded: false, libraryView: 'list',
   // Автопрокрутка в «Ленте» (слов в минуту) и облако
   scrollWpm: 220, cloudSync: true,
+  // Оформление приложения (2.0): тема, ночь по вечерам, светлячки и анимации, фон библиотеки, вид библиотеки
+  uiTheme: 'fairy', nightAuto: true, anim: true, libBg: 'paper', libMode: 'list',
 };
+
+// Темы приложения (не путать с темами страницы в читалке). Некоторые открываются чтением — см. cosmetics.js
+export const UI_THEMES = ['fairy', 'night', 'winter', 'spring', 'sea', 'autumn'];
+export const LIB_BGS = ['paper', 'watercolor', 'stars', 'leaves', 'plain'];
+// Настройки приложения, которые «Сбросить оформление читалки» не трогает
+const KEEP_ON_RESET = ['onboarded', 'wpm', 'libraryView', 'uiTheme', 'nightAuto', 'anim', 'libBg', 'libMode'];
 
 // Темы как в Apple Books: светлые и тёмные фоны
 export const THEMES = {
@@ -53,6 +61,11 @@ function load() {
     if (!MARGINS[out.margins]) out.margins = 'normal';
     if (!['slide', 'curl', 'scroll'].includes(out.pageTurn)) out.pageTurn = 'slide';
     if (!['list', 'shelf', 'grid', 'carousel', 'compact'].includes(out.libraryView)) out.libraryView = 'list';
+    if (!UI_THEMES.includes(out.uiTheme)) out.uiTheme = 'fairy';
+    if (!LIB_BGS.includes(out.libBg)) out.libBg = 'paper';
+    if (!['list', 'shelves'].includes(out.libMode)) out.libMode = 'list';
+    // Обновление до 2.0: кто читал с тёмной страницей, получает и тёмное приложение
+    if (!('uiTheme' in saved) && ['quiet', 'night', 'oled'].includes(out.theme)) out.uiTheme = 'night';
     return out;
   } catch { return { ...DEFAULTS }; }
 }
@@ -73,7 +86,7 @@ export function setSetting(key, value) {
 
 /** Сброс оформления чтения (без сброса онбординга и скорости Flow) */
 export function resetLook() {
-  for (const k of Object.keys(DEFAULTS)) if (k !== 'onboarded' && k !== 'wpm' && k !== 'libraryView') settings[k] = DEFAULTS[k];
+  for (const k of Object.keys(DEFAULTS)) if (!KEEP_ON_RESET.includes(k)) settings[k] = DEFAULTS[k];
   persist();
   listeners.forEach((fn) => fn('*', null));
 }

@@ -1,5 +1,6 @@
 import { h, icon, sheet, toast, toastAction, haptic, stagger, leaveSheetRoute } from './ui.js';
 import { t, nf, pl, lang, setLang, LANGS } from './i18n.js';
+import './v2-i18n.js';
 import { countWords, bionicFragment } from './bionic.js';
 import { settings, setSetting, onSettings } from './settings.js';
 import { applyLook, syncThemeColor } from './look.js';
@@ -51,7 +52,7 @@ onJourney((type, p) => {
     const title = TITLES.find((x) => x.id === p.title);
     badgeToast({ icon: title?.icon || '⭐', label: t('jLevelToast'), name: p.newTitle ? `${t('jLevel', { n: p.level })} · ${t('ti_' + p.title)}` : t('jLevel', { n: p.level }) });
   }
-  if (type === 'visited') document.querySelector('.tab.journey-tab .tab-dot')?.remove();
+  if (type === 'visited' && !(journeyState.lookNew || []).length) document.querySelector('.tab.world-tab .tab-dot')?.remove();
 });
 
 // ---------------- Оформление ----------------
@@ -219,14 +220,14 @@ function hello() {
 function tabBar(active) {
   const me = cachedMe();
   // Точка: непрочитанные уведомления в профиле или ещё не открытый «Путь»
-  const dot = (key) => (key === 'me' && me?.unread) || (key === 'journey' && !journeyState.visited);
+  const dot = (key) => (key === 'me' && me?.unread) || (key === 'world' && (!journeyState.visited || (journeyState.lookNew || []).length > 0));
   const tab = (key, hash, ic, label) => h('button', {
     class: 'tab ' + key + '-tab' + (active === key ? ' on' : ''), 'aria-current': active === key ? 'page' : null,
     onClick: () => { if (view.key === key) window.scrollTo({ top: 0, behavior: 'smooth' }); else ctx.go(hash); },
   }, key === 'me' && me ? avatarEl(me, 24) : icon(ic, 23), h('span', { text: label }), dot(key) ? h('i', { class: 'tab-dot', 'aria-hidden': 'true' }) : null);
   return h('nav', { class: 'tabbar', 'aria-label': t('navigation') },
-    tab('library', '#/', 'book', t('library')), tab('journey', '#/journey', 'compass', t('journey')),
-    tab('portal', '#/portal', 'globe', t('portal')), tab('me', '#/me', 'user', t('profile')));
+    tab('library', '#/', 'books', t('library')), tab('world', '#/world', 'lantern', t('world')),
+    tab('portal', '#/portal', 'campfire', t('club')), tab('me', '#/me', 'user', t('profile')));
 }
 
 function installCta() {
@@ -457,8 +458,12 @@ function parseHash(hash) {
   const u = /^#\/u\/([A-Za-z0-9_]{3,20})$/.exec(hash);
   if (u) return { key: 'user:' + u[1].toLowerCase(), handle: u[1] };
   if (hash === '#/me') return { key: 'me' };
-  if (hash === '#/journey') return { key: 'journey' };
-  if (hash === '#/shelf') return { key: 'shelf' };
+  // «Мир» (2.0): главный экран, домик, наряды, карта; «Путь» и «Витрина» — свои экраны внутри «Мира»
+  if (hash === '#/journey' || hash === '#/world/path') return { key: 'path' };
+  if (hash === '#/shelf' || hash === '#/world/showcase') return { key: 'showcase' };
+  if (hash === '#/world') return { key: 'world', sub: '' };
+  const w = /^#\/world\/(home|wardrobe|map)$/.exec(hash);
+  if (w) return { key: 'world-' + w[1], sub: w[1] };
   if (hash === '#/admin' || hash.startsWith('#/admin/')) return { key: 'admin', sub: hash.slice(8) };
   return { key: 'library', sub: hash.replace(/^#\/?/, '') };
 }
@@ -512,13 +517,17 @@ async function route(opts = {}) {
       cleanup = r.cleanup; view.onSub = r.onSub;
     } else if (p.key === 'me') {
       cleanup = renderMe(root, ctx, { animate: opts.animate }).cleanup;
-    } else if (p.key === 'journey') {
+    } else if (p.key === 'world' || p.key.startsWith('world-')) {
+      const m = await import('./world.js');
+      if (lastKey !== p.key) return; // пока модуль грузился, ушли на другой экран
+      cleanup = m.renderWorld(root, ctx, { animate: opts.animate, sub: p.sub }).cleanup;
+    } else if (p.key === 'path') {
       const m = await import('./journey-ui.js');
-      if (lastKey !== 'journey') return; // пока модуль грузился, ушли на другой экран
+      if (lastKey !== 'path') return;
       cleanup = m.renderJourney(root, ctx, { animate: opts.animate }).cleanup;
-    } else if (p.key === 'shelf') {
+    } else if (p.key === 'showcase') {
       const m = await import('./shelf.js');
-      if (lastKey !== 'shelf') return;
+      if (lastKey !== 'showcase') return;
       cleanup = m.renderShelf(root, ctx, { animate: opts.animate }).cleanup;
     } else if (p.key === 'admin') {
       // Панель модератора — отдельный модуль, грузится только у команды; сервер всё равно проверяет права
@@ -569,7 +578,8 @@ function bookTransition(id, opening) {
   vt.finished.finally(() => { named?.style.removeProperty('view-transition-name'); delete document.documentElement.dataset.vt; });
 }
 
-const TABS = ['library', 'journey', 'portal', 'me'];
+const TABS = ['library', 'world', 'portal', 'me'];
+const tabOf = (key) => (key === 'admin' ? 'me' : key === 'path' || key === 'showcase' || key.startsWith('world') ? 'world' : key.startsWith('user:') ? 'portal' : TABS.find((k) => k === key) || 'library');
 function onHashChange() {
   // Лист открыт переходом внутри приложения — пометим запись истории, чтобы закрытие вернуло шаг назад
   if (/^#\/(settings|stats)$|^#\/portal\/b\//.test(location.hash) && !history.state) history.replaceState({ fxSheet: location.hash }, '');
@@ -674,7 +684,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   onAuth((me) => {
     if (me) scheduleSync(1500);
     const nav = document.querySelector('.tabbar');
-    if (nav && !location.hash.startsWith('#/read')) nav.replaceWith(tabBar(view.key === 'admin' ? 'me' : view.key === 'shelf' ? 'journey' : view.key.startsWith('user:') ? 'portal' : TABS.find((k) => k === view.key) || 'library'));
+    if (nav && !location.hash.startsWith('#/read')) nav.replaceWith(tabBar(tabOf(view.key)));
   });
   const opens = countOpen();
   // Пришли по ссылке на книгу — сначала книга, знакомство с приложением покажем в следующий раз

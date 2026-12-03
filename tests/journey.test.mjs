@@ -66,7 +66,7 @@ test('итог: опыт из фактов, повтор тех же факто�
   const a = computeJourney({ days, booksFinished: 1, reads: [r] });
   const b = computeJourney({ days, booksFinished: 1, reads: [r] });
   assert.equal(a.xp, b.xp);
-  assert.deepEqual(a.breakdown, { reading: 19, goals: 20, books: 175, achievements: a.breakdown.achievements });
+  assert.deepEqual(a.breakdown, { reading: 19, goals: 20, books: 175, achievements: a.breakdown.achievements, quests: 0 });
   assert.ok(a.unlocked.includes('first_book') && a.unlocked.includes('goal_first'));
   // 11-я книга за день опыта не даёт; удалённая из «Прочитанного» — тоже
   const many = Array.from({ length: 11 }, () => book());

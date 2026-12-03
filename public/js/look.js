@@ -1,11 +1,26 @@
 // Применение оформления: CSS-переменные для читалки и светлый/тёмный интерфейс
-import { settings, THEMES, FONTS, MARGINS, isDarkTheme } from './settings.js';
+import { settings, THEMES, FONTS, MARGINS } from './settings.js';
+
+/** Тёмный ли сейчас интерфейс: тема «Звёздная ночь» или вечер (с 21:00 до 7:00) / тёмный режим системы */
+export function uiDark(now = new Date()) {
+  if (settings.uiTheme === 'night') return true;
+  if (!settings.nightAuto) return false;
+  if (typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches) return true;
+  const h = now.getHours();
+  return h >= 21 || h < 7;
+}
 
 export function applyLook() {
   const r = document.documentElement;
   const th = THEMES[settings.theme] || THEMES.auto;
-  const dark = isDarkTheme();
+  // В читалке тёмная или светлая страница задаёт и цвет панелей; везде остальное — тема приложения
+  const reading = /^#\/read\//.test(location.hash);
+  const dark = reading && th.dark !== null ? th.dark : uiDark();
   r.dataset.ui = dark ? 'dark' : 'light';
+  r.dataset.skin = dark ? 'night' : settings.uiTheme;
+  r.dataset.anim = settings.anim ? 'on' : 'off';
+  r.dataset.bg = settings.libBg;
+  r.dataset.reading = reading ? '1' : '0';
   r.dataset.theme = settings.theme;
   const set = (k, v) => r.style.setProperty(k, String(v));
   if (th.bg) { set('--r-bg', th.bg); set('--r-fg', th.fg); }
@@ -23,6 +38,19 @@ export function applyLook() {
   set('--rd-px', (MARGINS[settings.margins] || 28) + 'px');
   set('--rd-dimmer', (1 - settings.brightness).toFixed(2));
   syncThemeColor();
+}
+
+// Вечер наступил (или закончился), пока приложение открыто, — меняем тему без перезапуска
+let lastDark = null;
+function recheck() {
+  if (typeof document === 'undefined' || !document.documentElement.dataset.ui) return;
+  const d = uiDark();
+  if (lastDark !== null && d !== lastDark) applyLook();
+  lastDark = d;
+}
+if (typeof window !== 'undefined') {
+  setInterval(recheck, 60000);
+  window.addEventListener('hashchange', () => { if (/^#\/read\//.test(location.hash) !== (document.documentElement.dataset.reading === '1')) { document.documentElement.dataset.reading = /^#\/read\//.test(location.hash) ? '1' : '0'; applyLook(); } });
 }
 
 /**
@@ -97,3 +125,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') retint(60); });
   addEventListener('pageshow', (e) => { if (e.persisted) retint(60); });
 }
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') recheck(); });

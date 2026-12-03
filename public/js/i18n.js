@@ -201,9 +201,9 @@ export function nf(n) {
 }
 
 const FORMS = {
-  en: { days: ['day', 'days'], books: ['book', 'books'], pages: ['page', 'pages'], times: ['time', 'times'], sessions: ['session', 'sessions'] },
-  ru: { days: ['день', 'дня', 'дней'], books: ['книга', 'книги', 'книг'], pages: ['страница', 'страницы', 'страниц'], times: ['раз', 'раза', 'раз'], sessions: ['сессия', 'сессии', 'сессий'] },
-  uk: { days: ['день', 'дні', 'днів'], books: ['книжка', 'книжки', 'книжок'], pages: ['сторінка', 'сторінки', 'сторінок'], times: ['раз', 'рази', 'разів'], sessions: ['сесія', 'сесії', 'сесій'] },
+  en: { days: ['day', 'days'], books: ['book', 'books'], pages: ['page', 'pages'], times: ['time', 'times'], sessions: ['session', 'sessions'], evenings: ['evening', 'evenings'], minutes: ['minute', 'minutes'], shelves: ['shelf', 'shelves'] },
+  ru: { days: ['день', 'дня', 'дней'], books: ['книга', 'книги', 'книг'], pages: ['страница', 'страницы', 'страниц'], times: ['раз', 'раза', 'раз'], sessions: ['сессия', 'сессии', 'сессий'], evenings: ['вечер', 'вечера', 'вечеров'], minutes: ['минута', 'минуты', 'минут'], shelves: ['полка', 'полки', 'полок'] },
+  uk: { days: ['день', 'дні', 'днів'], books: ['книжка', 'книжки', 'книжок'], pages: ['сторінка', 'сторінки', 'сторінок'], times: ['раз', 'рази', 'разів'], sessions: ['сесія', 'сесії', 'сесій'], evenings: ['вечір', 'вечори', 'вечорів'], minutes: ['хвилина', 'хвилини', 'хвилин'], shelves: ['полиця', 'полиці', 'полиць'] },
 };
 
 /** Склонение: pl(5, 'days') → «дней» (ru/uk), «days» (en) */

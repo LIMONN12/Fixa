@@ -29,6 +29,14 @@ export const RULES = {
   legacyBefore: Date.UTC(2027, 0, 15),
   legacyMax: 300,
   rarityXp: { common: 25, uncommon: 50, rare: 100, epic: 250, legendary: 500 },
+  // Fixa 2.0: чтение без файла (бумажная книга, аудио, другое приложение) — опыт вдвое меньше и с лимитом
+  paperPagesPerXp: 8,         // 1 опыт за столько отмеченных страниц (в Fixa — за 4)
+  paperXpDay: 40,             // не больше за день
+  paperBookShare: 0.5,        // книга без файла — половина награды, по доле отмеченных страниц
+  paperBooksPerDay: 2,        // больше в день — без опыта
+  shelfXp: 10,                // книга, добавленная уже прочитанной, — 10 опыта…
+  shelfMax: 30,               // …не больше 30 таких книг
+  questsSince: Date.UTC(2026, 11, 4), // поручения считаются с выхода 2.0
 };
 
 // Жанры: те же, что в портале (server/core.js GENRES), плюс «Ужасы и мистика» и «Философия»
@@ -106,6 +114,17 @@ export function readShare(r) {
  */
 export function readXP(r) {
   if (!r || r.deleted || (r.n | 0) < 1) return 0;
+  if (r.kind === 2) return (r.n | 0) === 1 ? RULES.shelfXp : 0;
+  if (r.kind === 1) {
+    // Без файла: половина награды по доле отмеченных страниц (страницы = words / wordsPerPage)
+    if ((r.n | 0) > 1) return 0;
+    const words = num(r.words);
+    const share = words ? Math.min(1, num(r.readWords) / words) : 0;
+    if (share < RULES.minShare) return 0;
+    const base = RULES.bookBase * Math.min(1, words / RULES.bookFullWords);
+    const pages = Math.min(RULES.pagesXpMax, pagesOf(words) / RULES.pagesPerXp);
+    return Math.round((base + pages * share) * RULES.paperBookShare);
+  }
   const words = num(r.words);
   const base = RULES.bookBase * Math.min(1, words / RULES.bookFullWords);
   if (r.legacy) return (r.n | 0) === 1 && num(r.finished) < RULES.legacyBefore ? Math.round(base) : 0;
@@ -120,7 +139,12 @@ export function readXP(r) {
 export function dayXP(d) {
   if (!d) return 0;
   const words = Math.min(num(d.xw ?? d.words), plausibleWords(d));
-  return Math.min(RULES.readingXpDay, Math.floor(words / RULES.readingXpWords));
+  return Math.min(RULES.readingXpDay, Math.floor(words / RULES.readingXpWords)) + paperXP(d);
+}
+
+/** Опыт за страницы, отмеченные без файла: вдвое меньше, чем в Fixa, и не больше paperXpDay в день */
+export function paperXP(d) {
+  return Math.min(RULES.paperXpDay, Math.floor(Math.min(num(d?.pp), 2000) / RULES.paperPagesPerXp));
 }
 
 /** Слова за день, которые можно было прочитать за записанное время (в сутках не больше 24 часов) */
@@ -207,7 +231,7 @@ export function summarize(f = {}) {
     if (num(d.ms) >= 600000 && (n + 4) % 7 === 6) sat.push(n); // суббота (1 января 1970 — четверг)
   }
   const run = (arr, step) => { let best = 0, cur = 0, prev = null; for (const n of arr) { cur = prev !== null && n - prev === step ? cur + 1 : 1; best = Math.max(best, cur); prev = n; } return best; };
-  const reads = (Array.isArray(f.reads) ? f.reads : []).filter((r) => r && !r.deleted);
+  const reads = (Array.isArray(f.reads) ? f.reads : []).filter((r) => r && !r.deleted && r.kind !== 2);
   const first = reads.filter((r) => (r.n | 0) === 1);
   const genres = new Map();
   const langs = new Set();
@@ -288,8 +312,8 @@ export function computeJourney(f = {}) {
   const goals = s.metDays * RULES.goalXp;
 
   const reads = (Array.isArray(f.reads) ? f.reads : []).filter((r) => r && !r.deleted);
-  let books = 0, legacy = 0;
-  const perDay = new Map();
+  let books = 0, legacy = 0, shelf = 0;
+  const perDay = new Map(), paperPerDay = new Map();
   const lastByKey = new Map();
   for (const r of [...reads].sort((a, b) => num(a.finished) - num(b.finished))) {
     let x = readXP(r);
@@ -297,7 +321,13 @@ export function computeJourney(f = {}) {
     const prev = lastByKey.get(r.key);
     if (x > 0 && (r.n | 0) > 1 && prev !== undefined && num(r.finished) - prev < RULES.rereadGapDays * DAY) x = 0;
     if (r.key) lastByKey.set(r.key, num(r.finished));
-    if (x > 0 && r.legacy && ++legacy > RULES.legacyMax) x = 0;
+    if (x > 0 && r.kind === 2) { if (++shelf > RULES.shelfMax) x = 0; }
+    else if (x > 0 && r.kind === 1) {
+      const day = Math.floor(num(r.finished) / DAY);
+      const c = (paperPerDay.get(day) || 0) + 1;
+      paperPerDay.set(day, c);
+      if (c > RULES.paperBooksPerDay) x = 0;
+    } else if (x > 0 && r.legacy && ++legacy > RULES.legacyMax) x = 0;
     else if (x > 0 && !r.legacy) {
       const day = Math.floor(num(r.finished) / DAY);
       const c = (perDay.get(day) || 0) + 1;
@@ -306,6 +336,7 @@ export function computeJourney(f = {}) {
     }
     books += x;
   }
+  const quests = questXP(days);
   // Опыт — только за записанные прочтения: число дочитанных книг из статистики (его нельзя проверить)
   // идёт лишь в счёт достижений, которые и раньше по нему открывались
 
@@ -318,7 +349,7 @@ export function computeJourney(f = {}) {
     progress[a.id] = v;
     if (v >= a.goal) { unlocked.push(a.id); achievements += RULES.rarityXp[a.rarity] || 0; }
   }
-  const xp = Math.round(reading + goals + books + achievements);
+  const xp = Math.round(reading + goals + books + achievements + quests);
   const level = levelOf(xp);
   return {
     xp, level,
@@ -326,7 +357,7 @@ export function computeJourney(f = {}) {
     title: titleFor(level).id,
     titles: TITLES.filter((x) => x.level <= level).map((x) => x.id),
     unlocked, progress,
-    breakdown: { reading, goals, books, achievements },
+    breakdown: { reading, goals, books, achievements, quests },
     summary: s,
   };
 }
@@ -334,7 +365,7 @@ export function computeJourney(f = {}) {
 /** «Ритм»: дни с чтением за последние 7 дней и за неделю до них */
 export function momentum(days = {}, todayKey) {
   const t = dayNum(todayKey);
-  const on = (n) => num(days[keyOf(n)]?.ms) >= 60000;
+  const on = (n) => num(days[keyOf(n)]?.ms) + num(days[keyOf(n)]?.pm) >= 60000;
   const week = [];
   let cur = 0, prev = 0;
   for (let i = 6; i >= 0; i--) { const k = keyOf(t - i); const x = on(t - i); week.push({ key: k, on: x, met: !!days[k]?.met }); if (x) cur++; }
@@ -350,4 +381,89 @@ export function nearest(j, unlockedIds, n = 3) {
     .filter((x) => x.p > 0)
     .sort((x, y) => y.p - x.p)
     .slice(0, n);
+}
+
+
+// ---------------- Поручения (Fixa 2.0) ----------------
+// Три поручения на день и одно на неделю — одинаковые у всех (выбираются по номеру дня), поэтому опыт за них
+// приложение и сервер считают одинаково по той же статистике дней. Считаются только дни с выхода 2.0.
+export const QUESTS = {
+  min10: { kind: 'minutes', n: 10, xp: 15 },
+  min20: { kind: 'minutes', n: 20, xp: 25 },
+  min30: { kind: 'minutes', n: 30, xp: 35 },
+  pages20: { kind: 'pages', n: 20, xp: 15 },
+  pages40: { kind: 'pages', n: 40, xp: 25 },
+  sessions2: { kind: 'sessions', n: 2, xp: 15 },
+  flow5: { kind: 'flow', n: 5, xp: 15 },
+  goal: { kind: 'goal', n: 1, xp: 20 },
+};
+export const WEEKLY = {
+  days5: { kind: 'days', n: 5, xp: 60 },
+  pages150: { kind: 'pages', n: 150, xp: 60 },
+  min120: { kind: 'minutes', n: 120, xp: 60 },
+};
+const mix = (n) => { let x = (Math.imul(n | 0, 2654435761) ^ 0x9e3779b9) >>> 0; x ^= x >>> 15; x = Math.imul(x, 2246822507) >>> 0; x ^= x >>> 13; return x >>> 0; };
+/** Неделя с понедельника: номер по номеру дня (1 января 1970 — четверг) */
+export const weekOf = (dayN) => Math.floor((dayN + 3) / 7);
+
+/** Поручения дня (id) */
+export function questsFor(dayN) {
+  const h = mix(dayN);
+  const a = ['min10', 'min20', 'min30'][h % 3];
+  const b = ['pages20', 'pages40', 'sessions2'][(h >>> 4) % 3];
+  let c = ['goal', 'flow5', 'sessions2', 'pages20'][(h >>> 8) % 4];
+  if (c === b) c = 'goal';
+  return [a, b, c];
+}
+/** Поручение недели (id) */
+export const weeklyFor = (weekN) => ['days5', 'pages150', 'min120'][mix(weekN * 7 + 1) % 3];
+
+const dayMinutes = (d) => Math.floor((num(d?.ms) + num(d?.pm)) / 60000);
+const dayPages = (d) => Math.floor(num(d?.pages) + num(d?.pp));
+/** Сколько сделано в поручении дня */
+export function questValue(id, d) {
+  const q = QUESTS[id];
+  if (!q || !d) return 0;
+  if (q.kind === 'minutes') return dayMinutes(d);
+  if (q.kind === 'pages') return dayPages(d);
+  if (q.kind === 'sessions') return num(d.s);
+  if (q.kind === 'flow') return Math.floor(num(d.flow) / 60000);
+  if (q.kind === 'goal') return d.met ? 1 : 0;
+  return 0;
+}
+/** Сколько сделано в поручении недели: days — объект дней, dayN — любой день этой недели */
+export function weeklyValue(id, days, dayN) {
+  const q = WEEKLY[id];
+  if (!q) return 0;
+  const start = weekOf(dayN) * 7 - 3;
+  let v = 0;
+  for (let n = start; n < start + 7; n++) {
+    const d = days?.[keyOf(n)];
+    if (!d) continue;
+    if (q.kind === 'days') v += num(d.ms) + num(d.pm) >= 5 * 60000 ? 1 : 0;
+    else if (q.kind === 'pages') v += dayPages(d);
+    else if (q.kind === 'minutes') v += dayMinutes(d);
+  }
+  return v;
+}
+
+/** Опыт за выполненные поручения (дни с выхода 2.0) */
+export function questXP(days = {}) {
+  const since = Math.floor(RULES.questsSince / DAY);
+  let xp = 0;
+  const weeks = new Set();
+  for (const k of Object.keys(days || {})) {
+    if (!DAY_RE.test(k)) continue;
+    const n = dayNum(k);
+    if (n < since) continue;
+    const d = days[k];
+    for (const id of questsFor(n)) if (questValue(id, d) >= QUESTS[id].n) xp += QUESTS[id].xp;
+    weeks.add(weekOf(n));
+  }
+  for (const w of weeks) {
+    const id = weeklyFor(w);
+    const anyDay = Math.max(since, w * 7 - 3);
+    if (weeklyValue(id, days, anyDay) >= WEEKLY[id].n) xp += WEEKLY[id].xp;
+  }
+  return xp;
 }

@@ -2,12 +2,13 @@
 // ⚠️ Меняйте версию при каждом обновлении сайта — так пользователи получат свежие файлы
 const VERSION = 'fixa-v1.10.0';
 const SHELL = [
-  '/', '/index.html', '/manifest.webmanifest', '/css/app.css',
+  '/', '/index.html', '/manifest.webmanifest', '/css/app.css', '/css/fairy.css', '/fonts/lora.woff',
   '/js/app.js', '/js/ui.js', '/js/i18n.js', '/js/bionic.js', '/js/settings.js', '/js/db.js',
   '/js/config.js', '/js/reader.js', '/js/pager.js', '/js/look.js', '/js/support.js', '/js/covers.js', '/js/views.js', '/js/flow.js', '/js/appearance.js',
   '/js/stats.js', '/js/statsui.js', '/js/celebrate.js', '/js/share.js', '/js/speedtest.js',
   '/js/api.js', '/js/auth.js', '/js/portal.js', '/js/cloud.js', '/js/backup.js', '/js/bytes.js', '/js/positions.js', '/js/install.js', '/js/booksearch.js', '/js/bounce.js', '/js/admin.js', '/js/admin-i18n.js', '/js/quote.js',
   '/js/journey.js', '/js/journey-rules.js', '/js/journey-i18n.js', '/js/journey-ui.js', '/js/shelf.js',
+  '/js/v2-i18n.js', '/js/ogonyok.js', '/js/cosmetics.js', '/js/decor.js', '/js/world.js',
   '/js/importers/index.js', '/js/importers/zip.js', '/js/importers/extract.js', '/js/importers/epub.js',
   '/js/importers/fb2.js', '/js/importers/docx.js', '/js/importers/pdf.js', '/js/importers/meta.js',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/favicon.svg', '/icons/apple-touch-icon.png',

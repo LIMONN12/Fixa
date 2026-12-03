@@ -6,6 +6,9 @@ import { coverPalette } from './covers.js';
 import { GENRES } from './journey-rules.js';
 import { books, onJourney, state, setShelfView, shelves, addShelf, renameShelf, removeShelf } from './journey.js';
 import { bookCard, bookCover } from './journey-ui.js';
+import { look, setLook, itemsOf, isUnlocked, condText, isNew, markSeen } from './cosmetics.js';
+import { itemIcon } from './decor.js';
+import { condVars } from './world.js';
 
 const SECTIONS = ['all', 'fav', 'genres', 'authors', 'years', 'series', 'shelves', 'reread', 'comeback'];
 const SEC_LABEL = { all: 'shAll', fav: 'shFav', genres: 'shGenres', authors: 'shAuthors', years: 'shYears', series: 'shSeries', shelves: 'shShelves', reread: 'shReread', comeback: 'shComeback' };
@@ -18,7 +21,7 @@ const hash = (s) => { let x = 2166136261; for (let i = 0; i < s.length; i++) { x
 const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е');
 
 export function renderShelf(root, ctx, { animate = false } = {}) {
-  let section = lastSection, query = '';
+  let section = lastSection, query = '', editing = false;
   const main = h('main', { class: 'lib-main sh-main' });
   const viewBtn = h('button', { class: 'icon-btn tinted', 'aria-label': t('shView'), onClick: () => {
     const v = VIEWS[(VIEWS.indexOf(view()) + 1) % VIEWS.length];
@@ -28,10 +31,17 @@ export function renderShelf(root, ctx, { animate = false } = {}) {
   } });
   const page = h('div', { class: 'page shelf-page' },
     h('header', { class: 'lib-bar' },
-      h('button', { class: 'icon-btn tinted', 'aria-label': t('back'), onClick: () => ctx.go('#/journey') }, icon('back')),
-      h('h1', { class: 'small-title', text: t('jRecent') }),
-      viewBtn),
-    main, ctx.tabBar('journey'));
+      h('button', { class: 'icon-btn tinted', 'aria-label': t('back'), onClick: () => ctx.go('#/world') }, icon('back')),
+      h('h1', { class: 'small-title', text: t('showcase') }),
+      viewBtn,
+      h('button', { class: 'pill vit-edit', onClick: () => {
+        editing = !editing;
+        if (editing && view() !== 'spines') setShelfView('spines');
+        if (editing) section = lastSection = 'all';
+        haptic();
+        paint();
+      } })),
+    main, ctx.tabBar('world'));
   fill(root, page);
   let alive = true;
   const view = () => (VIEWS.includes(state.shelfView) ? state.shelfView : 'spines');
@@ -41,6 +51,8 @@ export function renderShelf(root, ctx, { animate = false } = {}) {
   const content = h('div', { class: 'sh-content' });
 
   function paint() {
+    const eb = page.querySelector('.vit-edit');
+    if (eb) fill(eb, editing ? t('done') : [icon('sparkle', 16), t('decorate')]);
     fill(viewBtn, icon(VIEW_ICON[view()], 22));
     viewBtn.title = t('shView_' + view());
     const all = books();
@@ -60,7 +72,7 @@ export function renderShelf(root, ctx, { animate = false } = {}) {
     const open = (b) => bookCard(b.key, ctx);
     const empty = (key) => h('div', { class: 'jr-card jr-empty sh-empty' }, h('span', { class: 'jr-empty-ic', 'aria-hidden': 'true', text: '📚' }), h('p', { class: 'muted', text: t(key) }));
     let body;
-    if (section === 'all') body = list.length ? renderBooks(list, v, open) : empty('shEmpty');
+    if (section === 'all') body = list.length || editing ? (v === 'spines' ? vitrina(list, open, { editing, repaint: paintContent }) : renderBooks(list, v, open)) : empty('shEmpty');
     else if (section === 'fav') { const f = list.filter((b) => b.fav); body = f.length ? renderBooks(f, v, open) : empty('shEmptyFav'); }
     else if (section === 'reread') { const f = list.filter((b) => b.times > 1); body = f.length ? renderBooks(f, v, open) : empty('shEmptyReread'); }
     else if (section === 'comeback') { const f = list.filter((b) => b.comeback); body = f.length ? renderBooks(f, v, open) : empty('shEmptyComeback'); }
@@ -99,17 +111,21 @@ function renderBooks(list, view, open) {
 }
 
 /** Корешки на полках: толщина — по числу страниц, цвета — как у сгенерированной обложки */
-function spines(list, open) {
-  const width = Math.min(window.innerWidth, 760) - 40;
+function spines(list, open, deco = null) {
+  const width = Math.min(window.innerWidth, 760) - 40 - (deco ? 22 : 0);
+  // В Витрине в конце каждого ряда — место для украшения (если оно там стоит или идёт правка)
+  const reserve = (i) => (deco && (deco.items[i] || deco.editing) ? 62 : 0);
   const rows = [];
   let row = [], used = 0;
   for (const b of list) {
     const w = Math.round(Math.max(24, Math.min(54, 14 + Math.sqrt(b.pages) * 1.6)));
-    if (row.length && used + w + 3 > width) { rows.push(row); row = []; used = 0; }
+    if (row.length && used + w + 3 > width - reserve(rows.length)) { rows.push(row); row = []; used = 0; }
     row.push([b, w]);
     used += w + 3;
   }
-  if (row.length) rows.push(row);
+  if (row.length || deco?.editing) rows.push(row);
+  // Правка: ещё одна пустая полка, если на последней есть украшение
+  if (deco?.editing && deco.items[rows.length - 1]) rows.push([]);
   // По-русски и по-украински надпись на корешке идёт снизу вверх, по-английски — сверху вниз
   const up = lang !== 'en';
   return h('div', { class: 'sh-spines' }, rows.map((r) => h('div', { class: 'sp-row' },
@@ -122,8 +138,94 @@ function spines(list, open) {
         h('span', { class: 'spine-band', 'aria-hidden': 'true' }),
         h('span', { class: 'spine-title', text: b.title }),
         b.times > 1 ? h('b', { class: 'spine-times', text: '×' + b.times }) : null);
-    })),
+    }), deco ? decoSlot(deco, rows.indexOf(r)) : null),
     h('div', { class: 'shelf-plank' }))));
+}
+
+// ---------------- Витрина: стена, дерево, гирлянда и украшения ----------------
+const GARLAND = { 'l-warm': ['#FFD27A', '#FFB36B'], 'l-color': ['#FF8FB1', '#9BE0C0', '#FFD95A', '#8FB8FF'] };
+function garland(lights) {
+  const cols = GARLAND[lights];
+  if (!cols) return null;
+  const n = 9;
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 360 34');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('class', 'vit-garland fx-anim');
+  svg.setAttribute('aria-hidden', 'true');
+  const wire = document.createElementNS(NS, 'path');
+  wire.setAttribute('d', 'M0 4Q90 30 180 14Q270 30 360 4');
+  wire.setAttribute('fill', 'none'); wire.setAttribute('stroke', '#5A4A38'); wire.setAttribute('stroke-width', '1.4');
+  svg.append(wire);
+  for (let i = 0; i < n; i++) {
+    const x = 20 + i * 40, y = 4 + Math.sin((x / 360) * Math.PI * 2 - Math.PI / 2) * -8 + 12;
+    const c = cols[i % cols.length];
+    const glow = document.createElementNS(NS, 'circle');
+    glow.setAttribute('cx', x); glow.setAttribute('cy', y); glow.setAttribute('r', 8); glow.setAttribute('fill', c); glow.setAttribute('opacity', '.3');
+    glow.setAttribute('class', 'fx-tw fx-d' + ((i % 4) + 1));
+    const bulb = document.createElementNS(NS, 'circle');
+    bulb.setAttribute('cx', x); bulb.setAttribute('cy', y); bulb.setAttribute('r', 3.4); bulb.setAttribute('fill', c);
+    svg.append(glow, bulb);
+  }
+  return svg;
+}
+function vitrina(list, open, { editing, repaint }) {
+  const l = look();
+  const deco = { items: l.vit.deco || {}, editing, repaint, onPick: (i) => decoPicker(i, repaint) };
+  const box = h('div', { class: 'vit' + (editing ? ' editing' : ''), dataset: { wall: l.vit.wall, wood: l.vit.wood } },
+    garland(l.vit.lights), spines(list, open, deco));
+  if (!editing) return box;
+  const opt = (cat, label, cur, key) => h('button', { class: 'vit-opt', onClick: () => optionSheet(cat, label, cur, (id) => { setLook({ vit: { [key]: id } }); repaint(); }) },
+    itemIcon(cur, 30), h('span', {}, h('small', { class: 'muted', text: label }), h('strong', { text: t('it_' + cur) })));
+  return h('div', { class: 'vit-wrap' },
+    h('div', { class: 'jr-card vit-help' },
+      h('p', { class: 'muted small', text: t('vitHelp') }),
+      h('div', { class: 'vit-opts' }, opt('wall', t('vitWall'), l.vit.wall, 'wall'), opt('wood', t('vitWood'), l.vit.wood, 'wood'), opt('lights', t('vitLights'), l.vit.lights, 'lights'))),
+    box);
+}
+function decoSlot(deco, i) {
+  const id = deco.items[i];
+  if (!id && !deco.editing) return null;
+  if (!id) return h('button', { class: 'sp-slot', 'aria-label': t('vitAdd'), onClick: () => deco.onPick(i) }, icon('plus', 20));
+  return h('span', { class: 'sp-deco' + (deco.editing ? ' edit' : '') },
+    deco.editing ? h('button', { class: 'sp-deco-pick', 'aria-label': t('vitChange'), onClick: () => deco.onPick(i) }, itemIcon(id, 54)) : itemIcon(id, 54),
+    deco.editing ? h('button', { class: 'sp-deco-x', 'aria-label': t('vitRemove'), onClick: () => {
+      const d = { ...look().vit.deco };
+      delete d[i];
+      setLook({ vit: { deco: d } });
+      haptic();
+      deco.repaint();
+    } }, icon('close', 12)) : null);
+}
+function decoPicker(row, repaint) {
+  const cur = look().vit.deco[row] || '';
+  const grid = h('div', { class: 'pick-grid' }, itemsOf('deco').map((it) => {
+    const open = isUnlocked(it.id);
+    const c = open ? null : condText(it);
+    return h('button', { class: 'pick' + (cur === it.id ? ' on' : '') + (open ? '' : ' locked'), 'aria-disabled': open ? null : 'true', onClick: () => {
+      if (!open) return;
+      markSeen(it.id);
+      setLook({ vit: { deco: { ...look().vit.deco, [row]: it.id } } });
+      haptic();
+      s.close();
+      repaint();
+    } }, open && isNew(it.id) ? h('span', { class: 'pick-new', text: t('newItem') }) : null, open ? null : h('span', { class: 'pick-lock', 'aria-hidden': 'true' }, icon('lock', 13)),
+      itemIcon(it.id, 40), h('span', { class: 'pick-name', text: t('it_' + it.id) }), c ? h('small', { class: 'pick-cond', text: t(c.key, condVars(c)) }) : null);
+  }));
+  const s = sheet(h('div', {}, h('h3', { class: 'sheet-title', text: t('vitPick') }), h('p', { class: 'muted small', text: t('vitPickText') }), grid), { tall: true, label: t('vitPick') });
+}
+function optionSheet(cat, label, cur, onPick) {
+  const grid = h('div', { class: 'pick-grid' }, itemsOf(cat).map((it) => {
+    const open = isUnlocked(it.id);
+    const c = open ? null : condText(it);
+    return h('button', { class: 'pick' + (cur === it.id ? ' on' : '') + (open ? '' : ' locked'), 'aria-disabled': open ? null : 'true', onClick: () => {
+      if (!open) return;
+      markSeen(it.id); haptic(); s.close(); onPick(it.id);
+    } }, open ? null : h('span', { class: 'pick-lock', 'aria-hidden': 'true' }, icon('lock', 13)), itemIcon(it.id, 40),
+      h('span', { class: 'pick-name', text: t('it_' + it.id) }), c ? h('small', { class: 'pick-cond', text: t(c.key, condVars(c)) }) : null);
+  }));
+  const s = sheet(h('div', {}, h('h3', { class: 'sheet-title', text: label }), grid), { label });
 }
 
 function groups(list, keyOf, labelOf, view, open, order) {

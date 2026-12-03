@@ -11,8 +11,8 @@ const KEY = 'fixa.journey';
 const DAY = 864e5;
 
 function loadState() {
-  try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.v === 1) return s; } catch {}
-  return { v: 1, seen: 0, title: '', migrated: 0, pulled: 0, owner: '', visited: 0, shelves: [], shelvesAt: 0, shelfView: 'spines' };
+  try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.v === 1) return { look: {}, lookAt: 0, lib: [], libAt: 0, start: {}, ...s }; } catch {}
+  return { v: 1, seen: 0, title: '', migrated: 0, pulled: 0, owner: '', visited: 0, shelves: [], shelvesAt: 0, shelfView: 'spines', look: {}, lookAt: 0, lib: [], libAt: 0, start: {} };
 }
 export const state = loadState();
 function saveState() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
@@ -341,6 +341,17 @@ export function toggleShelf(id, key) {
 }
 export function setShelfView(v) { state.shelfView = v; saveState(); }
 
+/** Облик Огонька и украшения (look), полки библиотеки (lib): сохранить, разослать и отправить в профиль */
+export function touch(kind) {
+  state[kind + 'At'] = Date.now();
+  saveState();
+  emit(kind);
+  emit('change');
+  scheduleJourneySync(3000);
+}
+/** Местное (не синхронизируемое) — например, «С чего начать» и увиденные украшения */
+export function saveLocal() { saveState(); }
+
 // ---------------- Синхронизация с профилем ----------------
 const OUT = ['id', 'key', 'n', 'title', 'author', 'lang', 'genre', 'series', 'seriesNo', 'year', 'words', 'readWords', 'readMs', 'started', 'finished', 'rating', 'fav', 'legacy', 'comeback', 'deleted', 'memory'];
 const toServer = (r) => Object.fromEntries(OUT.filter((k) => r[k] !== undefined && r[k] !== null).map((k) => [k, r[k]]));
@@ -376,7 +387,7 @@ export function syncJourney() {
     for (let round = 0; round < 20; round++) {
       const dirty = pending().slice(0, 50);
       const sent = new Map(dirty.map((r) => [r.id, r.updated]));
-      res = await api('/api/me/journey', { method: 'PUT', body: { reads: dirty.map(toServer), since: state.pulled || 0, title: state.title || '', shelves: { list: shelves(), at: state.shelvesAt || 0 } } });
+      res = await api('/api/me/journey', { method: 'PUT', body: { reads: dirty.map(toServer), since: state.pulled || 0, title: state.title || '', shelves: { list: shelves(), at: state.shelvesAt || 0 }, look: { ...(state.look || {}), at: state.lookAt || 0 }, lib: { list: Array.isArray(state.lib) ? state.lib : [], at: state.libAt || 0 } } });
       for (const id of res.skipped || []) skipped.add(id);
       await absorb(res, sent);
       if (!res.more && !pending().length) break;
@@ -427,6 +438,17 @@ async function absorb(res, sent) {
     state.shelves = res.shelves.list;
     state.shelvesAt = res.shelves.at;
     emit('shelves');
+  }
+  if (res.look && typeof res.look === 'object' && (res.look.at || 0) > (state.lookAt || 0)) {
+    const { at, ...look } = res.look;
+    state.look = look;
+    state.lookAt = at;
+    emit('look');
+  }
+  if (res.lib && Array.isArray(res.lib.list) && (res.lib.at || 0) > (state.libAt || 0)) {
+    state.lib = res.lib.list;
+    state.libAt = res.lib.at;
+    emit('lib');
   }
   if (res.journey) state.server = { xp: res.journey.xp, level: res.journey.level, at: Date.now() };
   saveState();

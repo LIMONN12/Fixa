@@ -63,14 +63,36 @@ export function addReading({ ms = 0, words = 0, pages = 0, flow = 0, xw = 0, ses
   }
   if (ms > 0 && hour >= 0 && hour < 4) { stats.flags.nightOwl = true; d.night = 1; }
   if (ms > 0 && hour >= 5 && hour < 7) stats.flags.earlyBird = true;
-  if (!d.met && d.ms >= goalMs()) {
-    d.met = true;
-    const s = streak();
-    if (s.current > stats.bestStreak) stats.bestStreak = s.current;
-    emit('goal', { streak: s.current });
-  }
+  markMet(d);
   checkBadges();
   save();
+  emit('change');
+}
+
+// Цель дня: минуты в Fixa плюс минуты с бумажной книгой (таймер «читаю»)
+const dayMsTotal = (d) => (d?.ms || 0) + (d?.pm || 0);
+function markMet(d) {
+  if (d.met || dayMsTotal(d) < goalMs()) return;
+  d.met = true;
+  const s = streak();
+  if (s.current > stats.bestStreak) stats.bestStreak = s.current;
+  emit('goal', { streak: s.current });
+}
+
+/**
+ * Чтение без файла (бумажная книга, аудио, другое приложение): минуты по таймеру и отмеченные страницы.
+ * Идут в цель дня, серию и поручения; опыт за страницы — вдвое меньше (правила в journey-rules.js).
+ */
+export function addPaper({ ms = 0, pages = 0, session = false } = {}) {
+  if (!(ms > 0 || pages > 0)) return;
+  const k = dayKey();
+  const d = stats.days[k] || (stats.days[k] = { ms: 0, words: 0, pages: 0, flow: 0, xw: 0 });
+  d.pm = Math.round((d.pm || 0) + Math.max(0, Math.min(ms, 12 * 3600000)));
+  d.pp = Math.round((d.pp || 0) + Math.max(0, Math.min(pages, 2000)));
+  if (session) d.s = (d.s || 0) + 1;
+  markMet(d);
+  checkBadges();
+  save(true);
   emit('change');
 }
 
@@ -78,7 +100,7 @@ export function setGoal(min) {
   stats.goalMin = Math.max(1, Math.min(240, Math.round(min)));
   // Цель могла стать меньше — отмечаем сегодняшний день, если уже выполнили
   const d = stats.days[dayKey()];
-  if (d && !d.met && d.ms >= goalMs()) d.met = true;
+  if (d && !d.met && dayMsTotal(d) >= goalMs()) d.met = true;
   save(true);
   emit('change');
 }
@@ -247,8 +269,14 @@ export function mergeStats(o) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !d || typeof d.ms !== 'number') continue;
     const cur = stats.days[k];
     if (!cur || cur.ms < d.ms) {
-      stats.days[k] = { ms: n(d.ms), words: n(d.words), pages: n(d.pages), flow: n(d.flow), ...('xw' in d ? { xw: n(d.xw) } : {}), ...(d.s ? { s: n(d.s) } : {}), ...(d.met ? { met: true } : {}), ...(d.night || cur?.night ? { night: 1 } : {}) };
+      stats.days[k] = { ms: n(d.ms), words: n(d.words), pages: n(d.pages), flow: n(d.flow), ...('xw' in d ? { xw: n(d.xw) } : {}), ...(d.s ? { s: n(d.s) } : {}), ...(d.met || cur?.met ? { met: true } : {}), ...(d.night || cur?.night ? { night: 1 } : {}),
+        ...(cur?.pm ? { pm: cur.pm } : {}), ...(cur?.pp ? { pp: cur.pp } : {}) };
     } else if (d.night && !cur.night) cur.night = 1;
+    // Чтение без файла: берём большее
+    const day = stats.days[k];
+    if (n(d.pm) > (day.pm || 0)) day.pm = n(d.pm);
+    if (n(d.pp) > (day.pp || 0)) day.pp = n(d.pp);
+    if (d.met) day.met = true;
   }
   for (const [k, v] of Object.entries(o.unlocked || {})) if (!stats.unlocked[k] && typeof v === 'number') stats.unlocked[k] = v;
   stats.booksFinished = Math.max(stats.booksFinished, n(o.booksFinished));

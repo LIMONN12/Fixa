@@ -20,9 +20,10 @@ export function renderJourney(root, ctx, { animate = false } = {}) {
   const main = h('main', { class: 'lib-main jr-main' });
   const page = h('div', { class: 'page journey' },
     h('header', { class: 'lib-bar' },
-      h('h1', { text: t('journey') }),
+      h('button', { class: 'icon-btn tinted', 'aria-label': t('back'), onClick: () => ctx.go('#/world') }, icon('back')),
+      h('h1', { class: 'small-title', text: t('path') }),
       h('button', { class: 'icon-btn tinted', 'aria-label': t('statsTitle'), onClick: () => import('./statsui.js').then((m) => m.statsSheet(ctx)) }, icon('chart'))),
-    main, ctx.tabBar('journey'));
+    main, ctx.tabBar('world'));
   fill(root, page);
   let alive = true;
   let timer = 0;
@@ -99,7 +100,7 @@ export function bookCover(r, cls = 'jr-cover') {
 function recentSection(reads, ctx) {
   const head = h('div', { class: 'jr-sec-head' },
     h('h4', { class: 'ap-title', text: reads.length ? `${t('jRecent')} · ${nf(reads.length)}` : t('jRecent') }),
-    reads.length ? h('button', { class: 'jr-more', onClick: () => ctx.go('#/shelf') }, t('jSeeAll'), h('span', { class: 'chev', text: '›' })) : null);
+    reads.length ? h('button', { class: 'jr-more', onClick: () => ctx.go('#/world/showcase') }, t('jSeeAll'), h('span', { class: 'chev', text: '›' })) : null);
   if (!reads.length) {
     return h('section', { class: 'jr-sec' }, head,
       h('div', { class: 'jr-card jr-empty' },
