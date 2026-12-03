@@ -350,6 +350,75 @@ await step('Свайп от левого края листает назад, а 
   await cdp.detach();
 });
 
+await step('Статистика: быстрое пролистывание не засчитывает слова и страницы', async () => {
+  // Статистика в памяти (в хранилище она записывается с задержкой)
+  const today = () => page.evaluate(async () => { const m = await import('/js/stats.js'); return { ...(m.stats.days[m.dayKey()] || { words: 0, pages: 0 }) }; });
+  // Счётчик сохраняет прочитанное каждые 5 секунд и когда приложение уходит в фон
+  const flush = () => page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
+  await flush();
+  const before = await today();
+  // Книга с четырьмя главами, с начала первой главы — листаем вперёд без остановки
+  await closeSheets();
+  await page.goto(url + '/#/');
+  await page.locator('.doc-row', { hasText: 'Книга с закладками' }).first().click();
+  await page.waitForSelector('.pg-pages p');
+  await openContents();
+  await page.locator('dialog .bs .segmented button', { hasText: 'Главы' }).click();
+  await page.locator('dialog .chapter-item', { hasText: 'Глава первая' }).click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.waitForTimeout(400);
+  await flush();
+  const before2 = await today();
+  Object.assign(before, before2);
+  const startPage = await footPage();
+  for (let i = 0; i < 12; i++) { await page.mouse.click(350, 400); await page.waitForTimeout(250); }
+  assert(await footPage() > startPage + 5, 'пролистали много страниц');
+  await page.waitForTimeout(5600);
+  await flush();
+  const fast = await today();
+  const words = fast.words - before.words, pages = fast.pages - before.pages;
+  assert(words <= 750, 'слов за 3 секунды пролистывания: ' + words);
+  assert(pages <= 1, 'страниц засчитано: ' + pages);
+  // Обычное чтение: страница на экране дольше пары секунд — засчитывается
+  const p0 = await footPage();
+  await page.waitForTimeout(3200); await page.mouse.click(350, 400);
+  await page.waitForTimeout(3200); await page.mouse.click(350, 400);
+  await page.waitForTimeout(600);
+  const p1 = await footPage();
+  await flush();
+  const slow = await today();
+  assert(slow.pages - fast.pages === 2, `две прочитанные страницы: ${slow.pages - fast.pages} (стр. ${p0} → ${p1})`);
+  assert(slow.words > fast.words, 'слова прочитанных страниц засчитаны');
+});
+
+await step('«Лента»: короткие главы подряд не останавливают подгрузку текста', async () => {
+  const tiny = (n) => `<section><title><p>${n}</p></title><p>Короткая глава ${n}.</p></section>`;
+  const book = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><author><first-name>Тест</first-name><last-name>Лента</last-name></author><book-title>Короткие главы</book-title><lang>ru</lang></title-info></description>
+<body>${tiny(1)}${tiny(2)}${tiny(3)}${tiny(4)}${tiny(5)}
+<section><title><p>Глава шестая</p></title>${paras(60, 'Шестая')}</section>
+<section><title><p>Глава седьмая</p></title>${paras(60, 'Седьмая')}</section>
+<section><title><p>Глава восьмая</p></title>${paras(60, 'Восьмая')}</section>
+</body></FictionBook>`;
+  const file = join(dir, 'tiny.fb2');
+  await writeFile(file, book);
+  await page.evaluate(async () => (await import('/js/settings.js')).setSetting('pageTurn', 'scroll'));
+  await closeSheets();
+  await page.goto(url + '/#/');
+  await page.locator('.fab').click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('.menu-item').first().click()]);
+  await chooser.setFiles(file);
+  await page.waitForSelector('.reader .rd-text p');
+  await page.waitForTimeout(800);
+  // Без прокрутки: за пятью короткими главами сразу идёт шестая
+  const shown = () => page.evaluate(() => [...document.querySelectorAll('.reader .rd-chapter')].map((s) => Number(s.dataset.ch)));
+  assert((await shown()).includes(5), 'шестая глава подгрузилась сама: ' + (await shown()));
+  // Прокрутка до самого конца — главы продолжают появляться
+  for (let i = 0; i < 80 && !(await shown()).includes(7); i++) { await page.evaluate(() => { const r = document.querySelector('.reader'); r.scrollTop = r.scrollHeight; }); await page.waitForTimeout(120); }
+  assert((await shown()).includes(7), 'дошли до последней главы: ' + (await shown()));
+  await page.evaluate(async () => (await import('/js/settings.js')).setSetting('pageTurn', 'slide'));
+});
+
 await step('Вышли из книги — экран снова может гаснуть', async () => {
   await page.click('.rd-bar [aria-label="Назад"]');
   await page.waitForSelector('.library .lib-main');

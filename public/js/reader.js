@@ -125,7 +125,8 @@ export async function renderReader(root, id, ctx) {
   addEventListener('pagehide', flush);
   // Учёт чтения: время + прочитанные слова (по продвижению вперёд, без скачков по оглавлению).
   // Во время автопрокрутки человек не касается экрана, но читает — время идёт.
-  const session = startSession({ always: () => !!layout?.autoscroll?.running });
+  // Быстрее ~900 слов в минуту (или вдвое быстрее своей скорости из настроек) люди не читают, а пролистывают
+  const session = startSession({ always: () => !!layout?.autoscroll?.running, maxWpm: () => Math.max(900, (settings.wpm || 250) * 2) });
   let lastProgress = null;
   let skipDelta = false;
   function countProgress() {
@@ -250,7 +251,7 @@ export async function renderReader(root, id, ctx) {
     const onRendered = () => paintFind();
     layout = settings.pageTurn === 'scroll'
       ? createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, onAuto, onRendered })
-      : createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, mode: () => settings.pageTurn, onTurned: () => { session.page(); if (backTo && ++backTurns >= 3) hideBack(); }, onRendered });
+      : createPager(body, { doc, chapters, renderPara, setPos, toggleChrome, start: pos, docLang, mode: () => settings.pageTurn, onTurned: (dir) => { session.page(dir); if (backTo && ++backTurns >= 3) hideBack(); }, onRendered });
   }
   mountLayout();
 
@@ -556,13 +557,26 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
     rendered.push({ ch: ci, el });
     observe(el);
     onRendered?.();
-    if (rendered.length > 4) {
+    // Держим не больше 4 глав, но старую убираем, только если оставшихся хватает на несколько экранов
+    // (короткие главы — обложка, посвящение — иначе исчезали бы раньше, чем дочитаны)
+    while (rendered.length > 4 && rendered.slice(1).reduce((s, r) => s + r.el.offsetHeight, 0) > scroller.clientHeight * 3) {
       const first = rendered.shift();
       const hgt = first.el.offsetHeight;
       unobserve(first.el); first.el.remove();
       scroller.scrollTop -= hgt;
       if (auto) auto.pos -= hgt;
       prevBtn.hidden = rendered[0].ch === 0;
+    }
+  }
+  // Подгрузка следующих глав, пока конец текста близко (ближе 300 px к низу экрана). Наблюдатель за концом
+  // срабатывает, только когда конец появляется или уходит; если глава короткая и конец так и остаётся
+  // рядом, второй раз он не сработает — поэтому догружаем в цикле, пока экран не заполнится
+  function fill() {
+    for (let i = 0; i < 60; i++) {
+      const lastCh = rendered[rendered.length - 1]?.ch ?? -1;
+      if (lastCh + 1 >= chapters.length || !rendered.length) return;
+      if (sentinel.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom > 300) return;
+      appendChapter(lastCh + 1);
     }
   }
   function prependChapter(ci) {
@@ -588,6 +602,7 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
     requestAnimationFrame(() => {
       scroller.scrollTop = target && p > 0 ? target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 90 : 0;
       if (auto) auto.pos = scroller.scrollTop;
+      fill();
     });
     setPos(ch, p);
     onRendered?.();
@@ -605,10 +620,15 @@ function createScroller(body, { doc, chapters, renderPara, setPos, toggleChrome,
     });
   }
   const endIo = new IntersectionObserver((entries) => {
-    if (!entries.some((e) => e.isIntersecting)) return;
-    const last = rendered[rendered.length - 1]?.ch ?? -1;
-    if (last + 1 < chapters.length) appendChapter(last + 1);
+    if (entries.some((e) => e.isIntersecting)) fill();
   }, { root: scroller, rootMargin: '0px 0px 300px 0px' });
+  // Запасной путь: при прокрутке тоже проверяем, не пора ли догрузить (дёшево — одно измерение)
+  let fillQueued = false;
+  scroller.addEventListener('scroll', () => {
+    if (fillQueued) return;
+    fillQueued = true;
+    requestAnimationFrame(() => { fillQueued = false; fill(); });
+  }, { passive: true });
   endIo.observe(sentinel);
   // Следующая глава подгружается заранее (за 300 px), а книга считается дочитанной,
   // только когда её конец действительно показался на экране

@@ -173,26 +173,39 @@ function checkBadges() {
 }
 
 // ---------------- Учёт времени чтения ----------------
+// Слова засчитываются не быстрее, чем их можно прочитать. «Копилка» пополняется по времени чтения со скоростью
+// maxWpm и вмещает не больше двух экранов текста: так быстрая прокрутка и пролистывание не дают нереальных цифр,
+// а обычное чтение (и чтение рывками: прочитали экран — прокрутили) засчитывается полностью.
+const WORD_BANK = 600;
+// Страница засчитывается, если была на экране хотя бы столько (и только при листании вперёд)
+const MIN_PAGE_MS = 2500;
+
 /**
  * Сессия чтения: считает время, только пока экран открыт и человек недавно что-то делал
- * (листал, касался экрана). Возвращает { activity, words(n), page(), stop() }.
+ * (листал, касался экрана). Возвращает { activity, words(n), page(dir), stop() }.
  */
-export function startSession({ always = () => false } = {}) {
+export function startSession({ always = () => false, maxWpm = () => 900 } = {}) {
   let last = performance.now();
   let lastActive = Date.now();
   let pendingWords = 0, pendingPages = 0;
   let paused = false;
+  let bank = 0;
+  let pageAt = performance.now();
   const tick = () => {
     const now = performance.now();
     const dt = Math.min(now - last, 15000);
     last = now;
     const active = !paused && document.visibilityState === 'visible' && (always() || Date.now() - lastActive < IDLE_MS);
-    addReading({ ms: active ? dt : 0, words: pendingWords, pages: pendingPages });
+    if (active) bank = Math.min(WORD_BANK, bank + (dt * Math.max(300, maxWpm())) / 60000);
+    const words = Math.min(pendingWords, bank);
+    bank -= words;
+    addReading({ ms: active ? dt : 0, words, pages: pendingPages });
     pendingWords = 0; pendingPages = 0;
   };
   const timer = setInterval(tick, 5000);
   const activity = () => { lastActive = Date.now(); };
-  const onVis = () => { if (document.visibilityState === 'hidden') tick(); else last = performance.now(); };
+  // Уходим в фон: досчитываем и сразу записываем (обычная запись отложена на 2 с, а iOS может приостановить приложение)
+  const onVis = () => { if (document.visibilityState === 'hidden') { tick(); save(true); } else last = performance.now(); };
   document.addEventListener('visibilitychange', onVis);
   document.addEventListener('pointerdown', activity, true);
   document.addEventListener('keydown', activity, true);
@@ -200,7 +213,12 @@ export function startSession({ always = () => false } = {}) {
   return {
     activity,
     words(n) { if (n > 0) { pendingWords += n; activity(); } },
-    page() { pendingPages++; activity(); },
+    page(dir = 1) {
+      const now = performance.now();
+      if (dir > 0 && now - pageAt >= MIN_PAGE_MS) pendingPages++;
+      pageAt = now;
+      activity();
+    },
     pause(v) { tick(); paused = !!v; last = performance.now(); },
     stop() {
       tick();
