@@ -152,7 +152,7 @@ test('обновление базы: старая база получает ст
   const cols = db.raw.prepare('PRAGMA table_info(books)').all().map((c) => c.name);
   assert.ok(cols.includes('cover') && cols.includes('cover_size'));
   assert.ok(!cols.includes('featured'), 'миграции первой версии не повторялись');
-  assert.equal(db.raw.prepare("SELECT v FROM meta WHERE k = 'schema_v'").get().v, '3');
+  assert.equal(db.raw.prepare("SELECT v FROM meta WHERE k = 'schema_v'").get().v, '4');
   assert.ok(db.raw.prepare("SELECT name FROM sqlite_master WHERE name = 'covers'").get());
   assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'transfer%'").get().n, 0, 'таблицы переноса удалены');
 });

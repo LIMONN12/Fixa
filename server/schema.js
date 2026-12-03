@@ -47,6 +47,13 @@ export const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS reads_seq ON reads(seq)',
   // …и итог, который видят другие: опыт, уровень, звание (считает сервер)
   "CREATE TABLE IF NOT EXISTS journey (user_id TEXT PRIMARY KEY, xp INTEGER NOT NULL DEFAULT 0, level INTEGER NOT NULL DEFAULT 1, title TEXT NOT NULL DEFAULT '', data TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL DEFAULT 0)",
+  // Книги без файла (бумажные, аудио, в другом приложении): запись — JSON, время — в миллисекундах
+  "CREATE TABLE IF NOT EXISTS tracks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, key TEXT NOT NULL DEFAULT '', cat TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', data TEXT NOT NULL DEFAULT '{}', deleted INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0)",
+  'CREATE INDEX IF NOT EXISTS tracks_user_seq ON tracks(user_id, seq)',
+  'CREATE INDEX IF NOT EXISTS tracks_seq ON tracks(seq)',
+  'CREATE INDEX IF NOT EXISTS tracks_cat ON tracks(cat, updated)',
+  // Каталог для поиска по названию: что сервер сам получил из Open Library (названия у популярного — только отсюда)
+  "CREATE TABLE IF NOT EXISTS catalog (id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL DEFAULT '', year INTEGER NOT NULL DEFAULT 0, pages INTEGER NOT NULL DEFAULT 0, cover INTEGER NOT NULL DEFAULT 0, lang TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0)",
 ];
 
 // Новые столбцы старых таблиц: [версия, команда]. Версия базы хранится в meta.schema_v; выполняются только
@@ -79,6 +86,8 @@ const MIGRATIONS = [
   // 3: перенос со старого адреса больше не нужен — его таблицы удаляются
   [3, 'DROP TABLE IF EXISTS transfer_blobs'],
   [3, 'DROP TABLE IF EXISTS transfers'],
+  // 4: прочтения книг без файла (1 — страницы отмечены, 2 — добавлена уже прочитанной)
+  [4, 'ALTER TABLE reads ADD COLUMN kind INTEGER NOT NULL DEFAULT 0'],
 ];
 const VERSION = Math.max(...MIGRATIONS.map(([v]) => v));
 

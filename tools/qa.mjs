@@ -24,10 +24,17 @@ await page.addInitScript(([lang, setup]) => {
 }, [lang, setup]);
 await page.goto(url + '/');
 await page.waitForTimeout(1200);
-if (setup.reads && !(await page.evaluate(() => localStorage.getItem('fixa.reads.seeded')))) {
-  await page.evaluate(async (reads) => { const db = await import('/js/db.js'); await db.putReads(reads); localStorage.setItem('fixa.reads.seeded', '1'); }, setup.reads);
+if ((setup.reads || setup.tracks || setup.docs) && !(await page.evaluate(() => localStorage.getItem('fixa.reads.seeded')))) {
+  await page.evaluate(async ({ reads, tracks, docs }) => {
+    const db = await import('/js/db.js');
+    if (reads) await db.putReads(reads);
+    if (tracks) await db.putTracks(tracks);
+    // Книги с файлом: короткий текст, нужные поля — как у импортированных
+    for (const d of docs || []) await db.addDoc(d, { chapters: [{ title: d.title, paras: ['Текст книги для проверки. '.repeat(40)] }] });
+    localStorage.setItem('fixa.reads.seeded', '1');
+  }, { reads: setup.reads, tracks: setup.tracks, docs: setup.docs });
   await page.reload();
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(1400);
 }
 let i = 0;
 for (const hsh of hashes) {

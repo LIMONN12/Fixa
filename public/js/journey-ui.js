@@ -81,7 +81,7 @@ function momentumCard() {
   return h('section', { class: 'jr-card jr-momentum' },
     h('div', { class: 'jr-card-head' },
       h('h3', { text: t('jMomentum') }),
-      h('small', { class: 'muted', text: t('jGoalToday', { a: nf(Math.floor(d.ms / 60000)), b: nf(stats.goalMin) }) })),
+      h('small', { class: 'muted', text: t('jGoalToday', { a: nf(Math.floor(((d.ms || 0) + (d.pm || 0)) / 60000)), b: nf(stats.goalMin) }) })),
     h('div', { class: 'jr-week' }, m.week.map((x) => {
       const [y, mo, da] = x.key.split('-').map(Number);
       return h('span', { class: 'jr-day' + (x.on ? ' on' : '') + (x.met ? ' met' : '') + (x.key === key ? ' today' : '') },
@@ -94,6 +94,8 @@ function momentumCard() {
 
 export function bookCover(r, cls = 'jr-cover') {
   // Обложка — у книги в библиотеке (если она ещё там); иначе сгенерированная с названием
+  // Книга без файла — её обложка лежит под ключом «t:id» (если её скачали)
+  if (!r.docId && r.trackId) return coverEl({ id: 't:' + r.trackId, title: r.title, author: r.author, cover: true }, cls);
   return coverEl({ id: r.docId || '', title: r.title, author: r.author, cover: !!r.docId }, cls);
 }
 
@@ -310,7 +312,8 @@ export function completionSheet(res, ctx, onDone) {
   const fromP = leveled ? 0 : span > 0 ? Math.max(0, (before.xp - after.cur) / span) : 0;
   const toP = span > 0 ? Math.min(1, (after.xp - after.cur) / span) : 1;
   const fill0 = h('span', { style: { transform: `scaleX(${fromP.toFixed(4)})` } });
-  const note = read.n > 1 ? (res.bookXp > 0 ? '' : t('jDoneRereadNote')) : res.bookXp <= 0 ? t('jDoneNoXp') : '';
+  const note = read.kind === 1 ? t('jPaperNote') : read.kind === 2 ? t('jShelfNote')
+    : read.n > 1 ? (res.bookXp > 0 ? '' : t('jDoneRereadNote')) : res.bookXp <= 0 ? t('jDoneNoXp') : '';
   const ti = titleOf(after.title);
   const s = sheet(h('div', { class: 'jr-done' },
     h('div', { class: 'jr-done-head' }, bookCover(read),

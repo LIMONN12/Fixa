@@ -37,7 +37,7 @@ await page.addInitScript(() => {
   window.__fixaNoVT = true;
   window.__csp = [];
   document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-  if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
+  if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true })); localStorage.setItem('fixa.whatsnew', '2');
   if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
   localStorage.setItem('fixa.installDismissed', '1');
 });
@@ -244,8 +244,8 @@ await step('Лист настроек: низ пружинит, верх тян�
 await step('Список внутри листа: прокрученный список листается сам, лист не уезжает', async () => {
   // Книга с 80 абзацами, в каждом — искомое слово: результаты поиска образуют длинный список
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  await page.locator('.menu-item').nth(1).click();
+  await page.locator('.lb-add').click();
+  await page.locator('dialog .ab-small .pill').nth(0).click();
   await page.fill('dialog textarea', Array.from({ length: 80 }, (_, i) => `Абзац ${i + 1}: здесь спрятано слово резинка.`).join('\n\n'));
   await page.fill('dialog .compose input', 'Про резинку');
   await page.click('dialog .btn.primary');
@@ -315,7 +315,13 @@ await step('Читалка в режиме «Лента»: текст пружи
 });
 
 await step('Вкладки помнят место: портал открывается сразу и там же, где его оставили', async () => {
-  await page.goto(url + '/#/portal');
+  // Библиотека в 2.0 длиннее (карточки «С чего начать», цель) — оставляем её наверху, чтобы она запомнила это место
+  await page.goto(url + '/#/');
+  await page.waitForSelector('.library .lib-main');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(150);
+  await page.click('.tabbar .portal-tab');
+  await page.waitForSelector('.portal');
   await page.waitForSelector('.pcard:not(.skeleton)');
   await page.evaluate(() => window.scrollTo(0, 1400));
   await page.waitForTimeout(150);

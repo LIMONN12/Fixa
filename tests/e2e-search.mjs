@@ -51,7 +51,7 @@ await page.addInitScript(() => {
   window.__fixaNoVT = true;
   window.__csp = [];
   document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-  if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
+  if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true })); localStorage.setItem('fixa.whatsnew', '2');
   if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
 });
 
@@ -75,8 +75,9 @@ const search = async (q) => {
 
 await step('Кнопка поиска в читалке: лист с полем в фокусе и главами', async () => {
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('.menu-item').first().click()]);
+  await page.locator('.lb-add').click();
+  await page.waitForSelector('dialog .ab');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('dialog .ab-read').click()]);
   await chooser.setFiles(bookFile);
   await page.waitForSelector('.pg-pages p[data-p]', { timeout: 10000 });
   await page.waitForTimeout(500);

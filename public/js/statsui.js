@@ -1,7 +1,8 @@
 // Экран статистики и карточка цели дня в библиотеке
 import { h, icon, sheet, haptic, toast, leaveSheetRoute } from './ui.js';
 import { t, nf, pl, fmtDuration, lang } from './i18n.js';
-import { stats, today, streak, totals, lastDays, setGoal, lastTest, onStats, dayKey } from './stats.js';
+import { stats, today, streak, totals, lastDays, setGoal, lastTest, onStats, dayKey, dayTotalMs, dayTotalPages } from './stats.js';
+import { markStart } from './cosmetics.js';
 import { ACHIEVEMENTS, GENRES, readShare } from './journey-rules.js';
 import { books, allReads } from './journey.js';
 import { statsCard, prepare, shareFile } from './share.js';
@@ -25,16 +26,16 @@ function ring(size, stroke, p, cls = '') {
 
 /** Карточка «Сегодня» в библиотеке */
 export function goalCard(onOpen) {
-  const d = today();
+  const ms = dayTotalMs(today());
   const goal = stats.goalMin;
-  const min = Math.floor(d.ms / 60000);
-  const p = d.ms / (goal * 60000);
+  const min = Math.floor(ms / 60000);
+  const p = ms / (goal * 60000);
   const s = streak();
   return h('button', { class: 'goal-card', onClick: onOpen, 'aria-label': t('statsTitle') },
     h('span', { class: 'goal-card-ring' }, ring(46, 4.5, p), h('span', { class: 'gr-center', text: p >= 1 ? '✓' : String(min) })),
     h('span', { class: 'goal-card-text' },
       h('strong', { text: p >= 1 ? t('goalDone') : t('goalOf', { a: min, b: goal }) }),
-      h('small', { text: p >= 1 ? t('today') + ' · ' + fmtDuration(d.ms) : t('goalLeft', { n: Math.max(1, goal - min) }) })),
+      h('small', { text: p >= 1 ? t('today') + ' · ' + fmtDuration(ms) : t('goalLeft', { n: Math.max(1, goal - min) }) })),
     h('span', { class: 'goal-card-streak' + (s.current ? ' on' : '') }, h('span', { text: '🔥' }), h('b', { text: nf(s.current) })),
     h('span', { class: 'chev', text: '›' }));
 }
@@ -55,7 +56,7 @@ function heatmap(year, onDay) {
     const out = d.getFullYear() !== year, future = d > now;
     const dow = (d.getDay() + 6) % 7;
     if (dow === 0 && d.getDate() <= 7 && !out) months.push([col, d]);
-    cells.push(h('button', { class: `hm-cell l${out || future ? 0 : minutesLevel(x?.ms || 0)}` + (out ? ' out' : '') + (future ? ' future' : '') + (k === dayKey() ? ' now' : ''),
+    cells.push(h('button', { class: `hm-cell l${out || future ? 0 : minutesLevel(dayTotalMs(x))}` + (out ? ' out' : '') + (future ? ' future' : '') + (k === dayKey() ? ' now' : ''),
       'aria-label': d.toLocaleDateString(lang, { day: 'numeric', month: 'long' }), tabindex: out ? '-1' : null, disabled: out,
       onClick: () => onDay(d) }));
     if (dow === 6) col++;
@@ -75,8 +76,9 @@ function dayDetail(d) {
   const x = stats.days[k] || {};
   const done = allReads().filter((r) => dayKey(new Date(r.finished)) === k).length;
   const date = d.toLocaleDateString(lang, { day: 'numeric', month: 'long', year: 'numeric' });
-  if (!x.ms || x.ms < 60000) return `${date}: ${t('stNoReading')}`;
-  return `${date}: ` + [fmtDuration(x.ms), x.pages ? `${nf(x.pages)} ${pl(x.pages, 'pages')}` : '', x.s ? t('stSessionsN', { n: nf(x.s), w: pl(x.s, 'sessions') }) : '', done ? t('stBooksDoneN', { n: nf(done) }) : ''].filter(Boolean).join(' · ');
+  const ms = dayTotalMs(x), pg = dayTotalPages(x);
+  if (ms < 60000) return `${date}: ${t('stNoReading')}`;
+  return `${date}: ` + [fmtDuration(ms), pg ? `${nf(pg)} ${pl(pg, 'pages')}` : '', x.s ? t('stSessionsN', { n: nf(x.s), w: pl(x.s, 'sessions') }) : '', done ? t('stBooksDoneN', { n: nf(done) }) : ''].filter(Boolean).join(' · ');
 }
 
 function bookNumbers(year) {
@@ -87,13 +89,13 @@ function bookNumbers(year) {
   const longest = [...list].sort((a, b) => b.pages - a.pages)[0];
   const fastest = firsts.filter((r) => !r.legacy && r.started && r.finished > r.started && readShare(r) >= 0.5).sort((a, b) => (a.finished - a.started) - (b.finished - b.started))[0];
   const days = Object.values(stats.days);
-  const readingDays = days.filter((d) => d.ms >= 60000).length;
+  const readingDays = days.filter((d) => dayTotalMs(d) >= 60000).length;
   const sess = days.reduce((s0, d) => s0 + (d.s || 0), 0);
-  const sessMs = days.filter((d) => d.s).reduce((s0, d) => s0 + d.ms, 0);
+  const sessMs = days.filter((d) => d.s).reduce((s0, d) => s0 + dayTotalMs(d), 0);
   const hours = Array.isArray(stats.hours) ? stats.hours : [];
   const favHour = hours.some((x) => x > 0) ? hours.indexOf(Math.max(...hours)) : -1;
   const byDow = [0, 0, 0, 0, 0, 0, 0];
-  for (const [k, d] of Object.entries(stats.days)) { const [y, m, dd] = k.split('-').map(Number); byDow[new Date(y, m - 1, dd).getDay()] += d.ms || 0; }
+  for (const [k, d] of Object.entries(stats.days)) { const [y, m, dd] = k.split('-').map(Number); byDow[new Date(y, m - 1, dd).getDay()] += dayTotalMs(d); }
   const favDow = byDow.some((x) => x > 0) ? byDow.indexOf(Math.max(...byDow)) : -1;
   const wd = new Intl.DateTimeFormat(lang, { weekday: 'long' });
   const span = (ms) => (ms < 864e5 ? fmtDuration(ms) : `${nf(Math.round(ms / 864e5))} ${pl(Math.round(ms / 864e5), 'days')}`);
@@ -113,7 +115,8 @@ function bookNumbers(year) {
   ].filter(Boolean);
   // Книги по месяцам выбранного года
   const months = Array(12).fill(0);
-  for (const b of list) for (const r of b.reads) { const d = new Date(r.finished); if (d.getFullYear() === year) months[d.getMonth()]++; }
+  // «Уже прочитанные» (добавлены без отметок) не относятся ни к какому месяцу
+  for (const b of list) for (const r of b.reads) { const d = new Date(r.finished); if (r.kind !== 2 && d.getFullYear() === year) months[d.getMonth()]++; }
   const maxM = Math.max(1, ...months);
   const mf = new Intl.DateTimeFormat(lang, { month: 'narrow' });
   const bars = months.some((x) => x) ? h('div', { class: 'mo-chart' }, months.map((n, i) => h('div', { class: 'mo-col' },
@@ -137,16 +140,16 @@ export function statsSheet(ctx) {
   let hmYear = new Date().getFullYear();
   let hmDay = null;
   const paint = () => {
-    const d = today();
+    const dms = dayTotalMs(today());
     const goal = stats.goalMin;
     const s = streak();
     const tot = totals();
-    const p = d.ms / (goal * 60000);
+    const p = dms / (goal * 60000);
 
     // Цель и серия
     const hero = h('section', { class: 'stats-hero' },
       h('div', { class: 'stats-ring' }, ring(132, 3.6, p, 'big'),
-        h('div', { class: 'stats-ring-center' }, h('strong', { text: nf(Math.floor(d.ms / 60000)) }), h('small', { text: t('goalOf', { a: '', b: goal }).replace(/^\s*/, '') }))),
+        h('div', { class: 'stats-ring-center' }, h('strong', { text: nf(Math.floor(dms / 60000)) }), h('small', { text: t('goalOf', { a: '', b: goal }).replace(/^\s*/, '') }))),
       h('div', { class: 'stats-streak' },
         h('div', { class: 'streak-flame' + (s.current ? ' on' : ''), text: '🔥' }),
         h('strong', { text: t('streakN', { n: nf(s.current), d: pl(s.current, 'days') }) }),
@@ -154,10 +157,10 @@ export function statsSheet(ctx) {
 
     const goals = [5, 10, 15, 20, 30, 60];
     const goalSel = h('div', { class: 'segmented goal-seg', role: 'radiogroup', 'aria-label': t('dailyGoal') },
-      goals.map((g) => h('button', { role: 'radio', 'aria-checked': String(g === goal), onClick: () => { setGoal(g); haptic(); } }, String(g))));
+      goals.map((g) => h('button', { role: 'radio', 'aria-checked': String(g === goal), onClick: () => { setGoal(g); markStart('goal'); haptic(); } }, String(g))));
 
     // Неделя
-    const week = lastDays(7);
+    const week = lastDays(7).map((x) => ({ ...x, ms: dayTotalMs(x) }));
     const maxMs = Math.max(goal * 60000, ...week.map((x) => x.ms));
     const wd = new Intl.DateTimeFormat(lang, { weekday: 'short' });
     const weekEl = h('div', { class: 'week-chart' },
@@ -176,8 +179,9 @@ export function statsSheet(ctx) {
       const dt = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
       const k = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
       const x = stats.days[k];
+      const xm = dayTotalMs(x);
       const future = dt > now;
-      const lvl = !x || x.ms < 60000 ? 0 : x.met ? 4 : x.ms >= goal * 30000 ? 3 : x.ms >= goal * 12000 ? 2 : 1;
+      const lvl = !x || xm < 60000 ? 0 : x.met ? 4 : xm >= goal * 30000 ? 3 : xm >= goal * 12000 ? 2 : 1;
       cells.push(h('span', { class: `cal-cell l${lvl}` + (future ? ' future' : '') + (k === dayKeyNow() ? ' now' : ''), title: k, text: String(dt.getDate()) }));
     }
     const wdn = new Intl.DateTimeFormat(lang, { weekday: 'narrow' });
@@ -195,7 +199,7 @@ export function statsSheet(ctx) {
 
     // Итоги
     const tiles = [
-      ['⏱️', fmtDuration(tot.ms), t('totalTime')],
+      ['⏱️', fmtDuration(tot.all), t('totalTime')],
       ['📖', nf(Math.round(tot.words)), t('totalWords')],
       ['📚', nf(Math.max(tot.books, books().length)), t('booksDone')],
       ['⚡', tot.wpm ? `${nf(tot.wpm)} ${t('wpmShort')}` : '—', t('avgSpeed')],
@@ -237,7 +241,7 @@ export function statsSheet(ctx) {
       test,
       h('section', { class: 'group' }, achRow),
       shareBtn,
-      h('p', { class: 'muted small center', text: tot.ms < 60000 ? t('noReadingYet') : t('statsPrivacy') }));
+      h('p', { class: 'muted small center', text: tot.all < 60000 ? t('noReadingYet') : t('statsPrivacy') }));
   };
   const off = onStats((type) => { if (type === 'change') paint(); });
   const s0 = sheet(body, { tall: true, label: t('statsTitle'), onClose: () => { off(); if (location.hash === '#/stats') leaveSheetRoute('#/'); } });

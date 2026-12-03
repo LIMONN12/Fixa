@@ -38,7 +38,7 @@ async function device(name, { width = 440, height = 956 } = {}) {
     window.__fixaNoVT = true;
     window.__csp = window.__csp || [];
     document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-    if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
+    if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true })); localStorage.setItem('fixa.whatsnew', '2');
     if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
   });
   const cdp = await ctx.newCDPSession(page);
@@ -71,14 +71,14 @@ async function publish(d, title, { genre, wait = 'Книга опубликов�
   const { page } = d;
   await closeSheets(page);
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  await page.locator('.menu-item').nth(1).click();
+  await page.locator('.lb-add').click();
+  await page.locator('dialog .ab-small .pill').nth(0).click();
   await page.fill('dialog textarea', Array.from({ length: 30 }, (_, i) => `Абзац ${i + 1}. ` + 'Текст книги для портала и обсуждений. '.repeat(4)).join('\n\n'));
   await page.fill('dialog .compose input', title);
   await page.click('dialog .btn.primary');
   await page.waitForSelector('.pg-pages p, .reader .rd-text p', { timeout: 10000 });
   await page.goto(url + '/#/');
-  await page.locator('.doc-row', { hasText: title }).locator('.doc-more').click();
+  await page.locator('.lb-row', { hasText: title }).locator('.lb-more').click();
   await page.locator('dialog .menu-item', { hasText: 'Опубликовать' }).click();
   await page.waitForSelector('dialog .publish');
   if (genre) await page.selectOption('dialog .publish select', genre);

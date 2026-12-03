@@ -3,6 +3,7 @@
 import { onRequestPost as fetchPage } from './functions/api/fetch.js';
 import { handlePortal, guardFetch, HttpError } from './server/portal.js';
 import { bookPage, BOOK_PATH } from './server/share.js';
+import { catalogCover, COVER_PATH } from './server/catalog.js';
 
 export default {
   async fetch(request, env, ctx) {
@@ -22,6 +23,8 @@ export default {
       }
       return fetchPage({ request, env, waitUntil: (p) => ctx.waitUntil(p) });
     }
+    // Обложки Open Library для поиска по названию — без базы, из кэша Cloudflare
+    if (COVER_PATH.test(pathname)) return catalogCover(request, env, ctx);
     if (pathname.startsWith('/api/')) return handlePortal(request, env, ctx);
     // Ссылка на книгу с превью для соцсетей и мессенджеров
     if (BOOK_PATH.test(pathname) && (request.method === 'GET' || request.method === 'HEAD')) return bookPage(request, env);

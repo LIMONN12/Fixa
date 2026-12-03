@@ -49,6 +49,7 @@ await page.addInitScript(() => {
   window.__csp = [];
   document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
   if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
+  localStorage.setItem('fixa.whatsnew', '2');
   if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
 });
 // Время страницы — под управлением теста: «читаем» страницу за 12 секунд, не дожидаясь их на самом деле
@@ -71,17 +72,19 @@ const docInfo = () => page.evaluate(async () => {
 });
 const jr = () => page.evaluate(async () => { const m = await import('/js/journey.js'); const j = m.journey(); return { xp: j.xp, level: j.level, reads: m.allReads().map((r) => ({ title: r.title, genre: r.genre, rating: r.rating, legacy: r.legacy, readWords: r.readWords })) }; });
 
-await step('Вкладка «Путь»: четыре вкладки, точка «новое», пустой путь', async () => {
+await step('Вкладка «Мир» и «Путь»: четыре вкладки, точка «новое», пустой путь', async () => {
   await page.goto(url + '/#/');
   await page.waitForSelector('.tabbar');
   assert(await page.locator('.tabbar .tab').count() === 4, 'вкладок: ' + await page.locator('.tabbar .tab').count());
-  assert(await page.locator('.journey-tab .tab-dot').count() === 1, 'нет точки «новое»');
-  await page.click('.journey-tab');
+  assert(await page.locator('.world-tab .tab-dot').count() === 1, 'нет точки «новое»');
+  await page.click('.world-tab');
+  await page.waitForSelector('.world-scene');
+  await page.goto(url + '/#/world/path');
   await page.waitForSelector('.jr-hero');
   const hero = await page.textContent('.jr-hero');
   assert(/Уровень 1/.test(hero) && /Любопытный/.test(hero), hero);
   assert(await page.locator('.jr-empty').count() === 1, 'нет приглашения дочитать первую книгу');
-  assert(await page.locator('.journey-tab .tab-dot').count() === 0, 'точка не исчезла');
+  assert(await page.locator('.world-tab .tab-dot').count() === 0, 'точка не исчезла');
   assert(await page.locator('.badge-tile').count() >= 30, 'достижений: ' + await page.locator('.badge-tile').count());
   assert(await page.locator('.badge-tile.secret').count() === 3, 'секретные достижения показаны знаками вопроса');
   await shot('journey-empty');
@@ -89,9 +92,10 @@ await step('Вкладка «Путь»: четыре вкладки, точка
 
 await step('Жанр, серия, год и язык книги берутся из FB2', async () => {
   await page.click('.library-tab');
-  await page.waitForSelector('.fab');
-  await page.locator('.fab').click();
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('.menu-item').first().click()]);
+  await page.waitForSelector('.lb-add');
+  await page.locator('.lb-add').click();
+  await page.waitForSelector('dialog .ab');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('dialog .ab-read').click()]);
   await chooser.setFiles(bookFile);
   await page.waitForSelector('.pg-pages p[data-p]', { timeout: 10000 });
   const d = await docInfo();
@@ -242,19 +246,27 @@ await step('«Прочитанное»: корешки на полках, обл
   await page.goto(url + '/#/journey');
   await page.waitForSelector('.jr-more');
   await page.click('.jr-more');
-  await page.waitForURL(/#\/shelf$/);
+  await page.waitForURL(/#\/world\/showcase$/);
   await page.waitForSelector('.spine');
   assert(await page.locator('.spine').count() === 2, 'корешков: ' + await page.locator('.spine').count());
-  assert(await page.locator('.tabbar .journey-tab.on').count() === 1, 'вкладка «Путь» не выделена');
+  assert(await page.locator('.tabbar .world-tab.on').count() === 1, 'вкладка «Мир» не выделена');
   await shot('shelf-spines');
-  await page.click('.lib-bar .icon-btn:last-child');
+  await page.click('.lib-bar [aria-label="Вид"]');
   await page.waitForSelector('.sh-cover');
   assert(await page.locator('.sh-cover').count() === 2);
-  await page.click('.lib-bar .icon-btn:last-child');
+  await page.click('.lib-bar [aria-label="Вид"]');
   await page.waitForSelector('.sh-row');
   assert(await page.locator('.sh-row').count() === 2);
-  await page.click('.lib-bar .icon-btn:last-child');
+  await page.click('.lib-bar [aria-label="Вид"]');
   await page.waitForSelector('.spine');
+  // Витрина: украшение на полку — по «Украсить»
+  await page.click('.vit-edit');
+  await page.waitForSelector('.sp-slot');
+  await page.locator('.sp-slot').first().click();
+  await page.waitForSelector('dialog .pick-grid');
+  assert(await page.locator('dialog .pick.locked').count() > 0, 'нет закрытых украшений с условием');
+  await closeSheets();
+  await page.click('.vit-edit');
   // Разделы: жанры и годы — группами; серии — с номером следующей книги
   await page.click('.sh-sections [data-sec="genres"]');
   await page.waitForSelector('.sh-group');

@@ -49,7 +49,7 @@ await page.addInitScript(() => {
   window.__fixaNoVT = true;
   window.__csp = [];
   document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-  if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
+  if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true })); localStorage.setItem('fixa.whatsnew', '2');
   if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
   // Подменяем «не гасить экран»: считаем запросы и снятия
   window.__wake = { asked: 0, released: 0 };
@@ -71,8 +71,9 @@ const openContents = async () => { await page.click('.rd-bar [aria-label="Гла
 
 await step('Экран не гаснет: при открытии книги читалка просит не выключать экран', async () => {
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('.menu-item').first().click()]);
+  await page.locator('.lb-add').click();
+  await page.waitForSelector('dialog .ab');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('dialog .ab-read').click()]);
   await chooser.setFiles(bookFile);
   await page.waitForSelector('.pg-pages p[data-p]', { timeout: 10000 });
   await page.waitForTimeout(500);
@@ -233,8 +234,8 @@ await step('Экран 360 px: подвал с флажком и номером 
 
 await step('Книга из одной главы: поиск, ползунок и закладки без вкладок', async () => {
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  await page.locator('.menu-item').nth(1).click();
+  await page.locator('.lb-add').click();
+  await page.locator('dialog .ab-small .pill').nth(0).click();
   await page.fill('dialog textarea', Array.from({ length: 30 }, (_, i) => `Абзац ${i + 1}. Короткий текст без глав для проверки листа поиска.`).join('\n\n'));
   await page.fill('dialog .compose input', 'Без глав');
   await page.click('dialog .btn.primary');
@@ -360,7 +361,7 @@ await step('Статистика: быстрое пролистывание не
   // Книга с четырьмя главами, с начала первой главы — листаем вперёд без остановки
   await closeSheets();
   await page.goto(url + '/#/');
-  await page.locator('.doc-row', { hasText: 'Книга с закладками' }).first().click();
+  await page.locator('.lb-row', { hasText: 'Книга с закладками' }).first().click();
   await page.waitForSelector('.pg-pages p');
   await openContents();
   await page.locator('dialog .bs .segmented button', { hasText: 'Главы' }).click();
@@ -405,8 +406,9 @@ await step('«Лента»: короткие главы подряд не ост
   await page.evaluate(async () => (await import('/js/settings.js')).setSetting('pageTurn', 'scroll'));
   await closeSheets();
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('.menu-item').first().click()]);
+  await page.locator('.lb-add').click();
+  await page.waitForSelector('dialog .ab');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('dialog .ab-read').click()]);
   await chooser.setFiles(file);
   await page.waitForSelector('.reader .rd-text p');
   await page.waitForTimeout(800);

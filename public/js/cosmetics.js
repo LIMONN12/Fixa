@@ -6,88 +6,13 @@ import { stats } from './stats.js';
 import { journey, state, allReads, touch, saveLocal, onJourney } from './journey.js';
 import { cachedMe } from './api.js';
 import { settings } from './settings.js';
+import { ITEMS, LOOK_DEFAULT } from './items.js';
 
-// cond: free | level | books | genre+n | streak | ach | winter (вечеров в «Зимних вечерах») | start (шаг «С чего начать»)
-//       | season ('december' | 'autumn') | any: [условия]
-export const ITEMS = [
-  // Голова
-  { id: 'beanie', cat: 'hat', cond: { level: 2 } },
-  { id: 'beret', cat: 'hat', cond: { level: 8 } },
-  { id: 'wreath', cat: 'hat', cond: { streak: 7 } },
-  { id: 'wizard', cat: 'hat', cond: { genre: 'scifi', n: 3 } },
-  { id: 'crown', cat: 'hat', cond: { level: 60 } },
-  // Шея
-  { id: 'scarf', cat: 'neck', cond: { books: 1 } },
-  { id: 'stripes', cat: 'neck', cond: { genres: 5 } },
-  { id: 'bow', cat: 'neck', cond: { books: 10 } },
-  // Очки
-  { id: 'glasses', cat: 'glasses', cond: { ach: 'speed_test' } },
-  // Фонарь
-  { id: 'brass', cat: 'skin', cond: { free: 1 }, def: 1 },
-  { id: 'silver', cat: 'skin', cond: { level: 15 } },
-  { id: 'birch', cat: 'skin', cond: { books: 20 } },
-  { id: 'crystal', cat: 'skin', cond: { books: 50 } },
-  { id: 'snow', cat: 'skin', cond: { winter: 10 } },
-  // Украшения для полок
-  { id: 'candle', cat: 'deco', cond: { start: 'name' } },
-  { id: 'cocoa', cat: 'deco', cond: { start: 'goal' } },
-  { id: 'globe', cat: 'deco', cond: { start: 'book' } },
-  { id: 'fern', cat: 'deco', cond: { start: 'read' } },
-  { id: 'cat', cat: 'deco', cond: { start: 'nick' } },
-  { id: 'hourglass', cat: 'deco', cond: { streak: 3 } },
-  { id: 'snowglobe', cat: 'deco', cond: { winter: 3 } },
-  { id: 'firtree', cat: 'deco', cond: { any: [{ winter: 7 }, { season: 'december' }] } },
-  { id: 'owl', cat: 'deco', cond: { genre: 'history', n: 5 } },
-  { id: 'telescope', cat: 'deco', cond: { genre: 'scifi', n: 3 } },
-  { id: 'gem', cat: 'deco', cond: { streak: 30 } },
-  { id: 'pumpkin', cat: 'deco', cond: { season: 'autumn' } },
-  // Витрина: стена, дерево полок, гирлянда
-  { id: 'w-stars', cat: 'wall', cond: { free: 1 }, def: 1 },
-  { id: 'w-stripes', cat: 'wall', cond: { free: 1 } },
-  { id: 'w-plain', cat: 'wall', cond: { free: 1 } },
-  { id: 'w-flowers', cat: 'wall', cond: { level: 4 } },
-  { id: 'oak', cat: 'wood', cond: { free: 1 }, def: 1 },
-  { id: 'birchwood', cat: 'wood', cond: { free: 1 } },
-  { id: 'cherry', cat: 'wood', cond: { level: 6 } },
-  { id: 'nightwood', cat: 'wood', cond: { ach: 'night_owl' } },
-  { id: 'l-warm', cat: 'lights', cond: { free: 1 }, def: 1 },
-  { id: 'l-color', cat: 'lights', cond: { level: 10 } },
-  { id: 'l-none', cat: 'lights', cond: { free: 1 } },
-  // Домик
-  { id: 'r-flowers', cat: 'rwall', cond: { free: 1 }, def: 1 },
-  { id: 'r-stars', cat: 'rwall', cond: { free: 1 } },
-  { id: 'r-stripes', cat: 'rwall', cond: { free: 1 } },
-  { id: 'r-plaid', cat: 'rwall', cond: { any: [{ winter: 5 }, { season: 'december' }] } },
-  { id: 'f-wood', cat: 'floor', cond: { free: 1 }, def: 1 },
-  { id: 'f-light', cat: 'floor', cond: { free: 1 } },
-  { id: 'f-checker', cat: 'floor', cond: { level: 7 } },
-  { id: 'v-night', cat: 'window', cond: { free: 1 }, def: 1 },
-  { id: 'v-dawn', cat: 'window', cond: { free: 1 } },
-  { id: 'v-snow', cat: 'window', cond: { any: [{ winter: 1 }, { season: 'december' }] } },
-  { id: 'v-rain', cat: 'window', cond: { free: 1 } },
-  { id: 'armchair', cat: 'room', cond: { free: 1 } },
-  { id: 'lamp', cat: 'room', cond: { free: 1 } },
-  { id: 'rug', cat: 'room', cond: { free: 1 } },
-  { id: 'plant', cat: 'room', cond: { free: 1 } },
-  { id: 'picture', cat: 'room', cond: { books: 3 } },
-  { id: 'kitty', cat: 'room', cond: { streak: 5 } },
-  // Темы приложения
-  { id: 'fairy', cat: 'theme', cond: { free: 1 }, def: 1 },
-  { id: 'night', cat: 'theme', cond: { free: 1 } },
-  { id: 'spring', cat: 'theme', cond: { free: 1 } },
-  { id: 'winter', cat: 'theme', cond: { any: [{ winter: 5 }, { season: 'december' }] } },
-  { id: 'sea', cat: 'theme', cond: { genre: 'adventure', n: 10 } },
-  { id: 'autumn', cat: 'theme', cond: { any: [{ autumn: 10 }, { season: 'autumn' }] } },
-];
+export { ITEMS, LOOK_DEFAULT };
+
 export const byId = (id) => ITEMS.find((x) => x.id === id) || null;
 export const itemsOf = (cat) => ITEMS.filter((x) => x.cat === cat);
 
-/** Что надето и расставлено (с умолчаниями) */
-export const LOOK_DEFAULT = {
-  name: '', hat: 'none', neck: 'none', glasses: false, skin: 'brass',
-  vit: { wall: 'w-stars', wood: 'oak', lights: 'l-warm', deco: {} },
-  room: { wall: 'r-flowers', floor: 'f-wood', window: 'v-night', items: ['armchair', 'lamp', 'rug', 'plant'] },
-};
 export function look() {
   const l = state.look && typeof state.look === 'object' ? state.look : {};
   return {
@@ -191,13 +116,19 @@ export function condText(item) {
 export const START_STEPS = ['name', 'goal', 'book', 'read', 'nick'];
 let libraryCount = 0;
 export function setLibraryCount(n) { if (n !== libraryCount) { libraryCount = n; factsCache = null; } }
+const startListeners = new Set();
+/** Шаг «С чего начать» отмечен (для подарков и перерисовки) */
+export const onStart = (fn) => (startListeners.add(fn), () => startListeners.delete(fn));
 export function markStart(step) {
   state.start = state.start || {};
   if (state.start[step]) return;
   state.start[step] = Date.now();
   saveLocal();
   factsCache = null;
+  startListeners.forEach((fn) => { try { fn(step); } catch {} });
 }
+/** Данные изменились (книги, профиль) — пересчитать открытое при следующем вопросе */
+export function refreshFacts() { factsCache = null; }
 function startSteps() {
   const st = state.start || {};
   const anyRead = Object.values(stats.days || {}).some((d) => dayMs(d) >= 5 * 60000);

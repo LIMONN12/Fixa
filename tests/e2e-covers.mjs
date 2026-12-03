@@ -39,7 +39,7 @@ async function device(name, { width = 390, height = 844, theme = 'dark' } = {}) 
     window.__fixaNoVT = true;
     window.__csp = window.__csp || [];
     document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-    if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true, theme }));
+    if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true, theme })); localStorage.setItem('fixa.whatsnew', '2');
     if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
   }, theme);
   const cdp = await ctx.newCDPSession(page);
@@ -64,8 +64,9 @@ async function signUp(page, name) {
 async function importFile(page, file) {
   await closeSheets(page);
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('.menu-item').first().click()]);
+  await page.locator('.lb-add').click();
+  await page.waitForSelector('dialog .ab');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('dialog .ab-read').click()]);
   await chooser.setFiles(FIX + file);
   await page.waitForSelector('.pg-pages p, .reader .rd-text p', { timeout: 10000 });
 }
@@ -82,7 +83,7 @@ await step('Публикация книги с обложкой: обложка 
   await importFile(page, 'covered.epub');
   title = (await page.textContent('.rd-title strong')).trim();
   await page.goto(url + '/#/');
-  await page.locator('.doc-row', { hasText: title }).locator('.doc-more').click();
+  await page.locator('.lb-row', { hasText: title }).locator('.lb-more').click();
   await page.locator('dialog .menu-item', { hasText: 'Опубликовать' }).click();
   await page.waitForSelector('dialog .publish');
   const coverReq = page.waitForRequest((r) => r.method() === 'PUT' && /\/cover$/.test(r.url()), { timeout: 8000 });
@@ -153,9 +154,9 @@ await step('Скачивание из портала: обложка сохра�
   await B.page.waitForTimeout(600);
   await closeSheets(B.page);
   await B.page.goto(url + '/#/');
-  const row = B.page.locator('.doc-row', { hasText: title }).first();
+  const row = B.page.locator('.lb-row', { hasText: title }).first();
   await row.waitFor();
-  await B.page.waitForFunction((t) => [...document.querySelectorAll('.doc-row')].find((r) => r.textContent.includes(t))?.querySelector('.cover.has-img'), title, { timeout: 6000 });
+  await B.page.waitForFunction((t) => [...document.querySelectorAll('.lb-row')].find((r) => r.textContent.includes(t))?.querySelector('.cover.has-img'), title, { timeout: 6000 });
   await B.shot('c04-downloaded');
   await B.ctx.close();
   curPage = A.page;
@@ -184,7 +185,7 @@ await step('Цитата: выбор абзаца и картинка 1080×1350
   const { page } = A;
   await closeSheets(page);
   await page.goto(url + '/#/');
-  await page.locator('.doc-row', { hasText: title }).first().click();
+  await page.locator('.lb-row', { hasText: title }).first().click();
   await page.waitForSelector('.pg-pages p');
   await page.waitForTimeout(500);
   await page.locator('.rd-quote').click();
@@ -268,8 +269,8 @@ await step('Смена шрифта не сдвигает место чтени�
   const { page } = A;
   await closeSheets(page);
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  await page.locator('.menu-item').nth(1).click();
+  await page.locator('.lb-add').click();
+  await page.locator('dialog .ab-small .pill').nth(0).click();
   const long = Array.from({ length: 80 }, (_, i) => `Абзац ${i + 1}. ` + 'Проверка места чтения после смены шрифта. '.repeat(3 + (i % 4) * 3)).join('\n\n');
   await page.fill('dialog textarea', long);
   await page.fill('dialog .compose input', 'Место чтения');

@@ -141,17 +141,32 @@ export function renderPortal(root, ctx, { sub = '', animate = false } = {}) {
       load(true);
     } }, label)));
   const bellSlot = h('span', { class: 'slot' }, bellButton(ctx));
-  const header = h('header', { class: 'lib-bar' },
-    h('h1', { text: t('portal') }),
+  const header = h('header', { class: 'lib-bar club-bar' },
+    h('div', { class: 'lb-titles' }, h('h1', { text: t('club') }), h('small', { class: 'muted', text: t('clubSub') })),
     h('button', { class: 'icon-btn tinted', 'aria-label': t('randomBook'), onClick: randomBook }, icon('dice')),
     bellSlot,
     h('button', { class: 'icon-btn tinted', 'aria-label': t('publish'), onClick: () => pickToPublish(ctx) }, icon('upload')),
     meButton(ctx));
-  const main = h('main', { class: 'lib-main' }, h('label', { class: 'search' }, icon('search', 18), input), seg, chips, top, state, list, more);
+  // Две вкладки: книги с файлами (читать в Fixa) и все книги (каталог для «Отмечать»)
+  let tab = sessionStorage.getItem('fixa.ptab') === 'all' ? 'all' : 'fixa';
+  const fixaPane = h('div', { class: 'club-pane' }, h('label', { class: 'search' }, icon('search', 18), input), seg, chips, top, state, list, more);
+  let allPane = null;
+  const panes = h('div', { class: 'club-panes' });
+  const tabs = h('div', { class: 'segmented club-tabs', role: 'tablist', 'aria-label': t('club') }, [['fixa', t('cbTabFixa')], ['all', t('cbTabAll')]].map(([k, label]) =>
+    h('button', { role: 'tab', 'aria-selected': String(tab === k), 'aria-checked': String(tab === k), dataset: { k }, onClick: () => { if (tab !== k) { tab = k; sessionStorage.setItem('fixa.ptab', k); haptic(); paintTab(); } } }, label)));
+  function paintTab() {
+    tabs.querySelectorAll('button').forEach((b) => { b.setAttribute('aria-selected', String(b.dataset.k === tab)); b.setAttribute('aria-checked', String(b.dataset.k === tab)); });
+    if (tab === 'all') {
+      if (!allPane) allPane = import('./club.js').then((m) => m.allBooksPane(ctx));
+      allPane.then((el) => { if (tab === 'all' && page.isConnected) fill(panes, el); });
+    } else fill(panes, fixaPane);
+  }
+  const main = h('main', { class: 'lib-main' }, tabs, panes);
   const page = h('div', { class: 'page portal' }, header, main, ctx.tabBar('portal'));
   fill(root, page);
+  paintTab();
   // Потянуть вниз — обновить каталог и счётчик уведомлений (карточки на месте, пока идёт загрузка)
-  setRefresh(main, () => Promise.all([load(true, true), cachedMe() ? refreshMe() : null]));
+  setRefresh(main, () => Promise.all([tab === 'all' ? allPane?.then((el) => el.refresh()) : load(true, true), cachedMe() ? refreshMe() : null]));
   const offAuth = onAuth(() => fill(bellSlot, bellButton(ctx)));
   if (cachedMe()) refreshMe();
 
@@ -651,7 +666,11 @@ export function renderUser(root, ctx, handle) {
 // ---------------- Мой профиль и облако ----------------
 export function renderMe(root, ctx, { animate = false } = {}) {
   const main = h('main', { class: 'lib-main' });
-  const page = h('div', { class: 'page me' }, h('header', { class: 'lib-bar' }, h('h1', { text: t('profile') })), main, ctx.tabBar('me'));
+  // Настройки и «Поддержать» в 2.0 живут здесь (шапка библиотеки отдана видам и «+»)
+  const page = h('div', { class: 'page me' }, h('header', { class: 'lib-bar' }, h('h1', { text: t('profile') }),
+    h('span', { class: 'spacer' }),
+    h('button', { class: 'pill', onClick: () => import('./support.js').then((m) => m.supportSheet()), 'aria-label': t('supportBtn') }, icon('heart', 16), h('span', { class: 'pill-text', text: t('support') })),
+    h('button', { class: 'icon-btn tinted me-settings', 'aria-label': t('settings'), onClick: () => ctx.go('#/me/settings') }, icon('gear'))), main, ctx.tabBar('me'));
   fill(root, page);
   let alive = true;
   const offAuth = onAuth(() => { if (alive) paint(); });

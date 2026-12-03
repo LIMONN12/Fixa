@@ -9,6 +9,7 @@ export { HttpError, AVATARS };
 import { socialRoutes, unreadNotes } from './social.js';
 import { adminRoutes } from './admin.js';
 import { journeyRoutes, publicJourney } from './journey.js';
+import { catalogRoutes } from './catalog.js';
 
 
 // ---------------- Вход по passkey ----------------
@@ -594,6 +595,7 @@ const ROUTES = [
   ['POST', /^\/api\/admin\/claim$/, adminClaim],
   ...socialRoutes,
   ...journeyRoutes,
+  ...catalogRoutes,
   ...adminRoutes,
 ];
 

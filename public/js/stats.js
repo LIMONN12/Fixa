@@ -39,6 +39,10 @@ const goalMs = () => stats.goalMin * 60000;
 export function today() {
   return stats.days[dayKey()] || { ms: 0, words: 0, pages: 0, flow: 0 };
 }
+/** Всё время чтения за день: в Fixa и с книгой без файла (бумажной, аудио) */
+export const dayTotalMs = (d) => (+d?.ms || 0) + (+d?.pm || 0);
+/** Все страницы за день: в Fixa и отмеченные вручную */
+export const dayTotalPages = (d) => Math.round((+d?.pages || 0) + (+d?.pp || 0));
 
 /**
  * Добавить прочитанное к сегодняшнему дню. xw — сколько из этих слов прочитано впервые
@@ -127,10 +131,11 @@ export function streak() {
 }
 
 export function totals() {
-  let ms = 0, words = 0, pages = 0, flow = 0, days = 0;
-  for (const d of Object.values(stats.days)) { ms += d.ms; words += d.words; pages += d.pages; flow += d.flow; if (d.ms > 60000) days++; }
+  let ms = 0, all = 0, words = 0, pages = 0, flow = 0, days = 0;
+  for (const d of Object.values(stats.days)) { ms += d.ms; all += dayTotalMs(d); words += d.words; pages += dayTotalPages(d); flow += d.flow; if (dayTotalMs(d) > 60000) days++; }
+  // Скорость — только по чтению в Fixa (страницы без файла отмечают вручную)
   const minutes = ms / 60000;
-  return { ms, words, pages, flow, days, books: stats.booksFinished, wpm: minutes >= 2 ? Math.round(words / minutes) : 0 };
+  return { ms, all, words, pages, flow, days, books: stats.booksFinished, wpm: minutes >= 2 ? Math.round(words / minutes) : 0 };
 }
 
 /** Последние n дней (от старых к новым) */

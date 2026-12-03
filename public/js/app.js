@@ -6,8 +6,9 @@ import { settings, setSetting, onSettings } from './settings.js';
 import { applyLook, syncThemeColor } from './look.js';
 import { listDocs, addDoc, deleteDoc, putDoc, putCover, persist, getDoc } from './db.js';
 import { makeThumb, forgetCover } from './covers.js';
-import { renderView, viewPicker } from './views.js';
-import { onStats, syncLibrary, streak } from './stats.js';
+import { renderLibraryPage, docStatus, putOnShelf } from './library.js';
+import { bookKey } from './journey-rules.js';
+import { onStats, syncLibrary, streak, stats, setGoal } from './stats.js';
 import { goalCard, statsSheet } from './statsui.js';
 import { confetti, badgeToast } from './celebrate.js';
 import { CONFIG } from './config.js';
@@ -23,6 +24,11 @@ import { initBounce } from './bounce.js';
 import { supportSheet, supportBanner, maybeRemind, countOpen, openPatreon } from './support.js';
 import { importFile, ImportError, ACCEPT, MAX_FILE_MB, textToBook, htmlToBook, sanitizeBook } from './importers/index.js';
 import { initJourney, onJourney, state as journeyState } from './journey.js';
+import { freshUnlocks, onStart, currentThemeOk, markStart, setLook, byId } from './cosmetics.js';
+import { ogonyok } from './ogonyok.js';
+import { addBookSheet } from './addbook.js';
+import { whatsNewSheet, whatsNewSeen, markWhatsNew } from './help.js';
+import { itemIcon } from './decor.js';
 import { detectLang, TITLES } from './journey-rules.js';
 
 const root = document.getElementById('app');
@@ -35,6 +41,12 @@ const ctx = {
   putDoc: (doc) => putDoc(doc),
   tabBar: (active) => tabBar(active),
   refresh: () => route({ silent: true }),
+  // Добавление книг: файл, текст, ссылка; файл к книге без файла
+  importFile: (f, extra) => importFromFile(f, extra),
+  compose: () => composeSheet(),
+  link: () => linkSheet(),
+  attachFile: (id, f) => attachFile(id, f),
+  fileAccept: IS_IOS || IS_ANDROID ? null : ACCEPT,
 };
 
 // ---------------- Цели и достижения ----------------
@@ -54,6 +66,38 @@ onJourney((type, p) => {
   }
   if (type === 'visited' && !(journeyState.lookNew || []).length) document.querySelector('.tab.world-tab .tab-dot')?.remove();
 });
+
+// ---------------- Подарки: новые украшения ----------------
+// Открылась вещь (за шаг «С чего начать», достижение, серию, событие) — короткое поздравление и точка на «Мире».
+// Первая проверка после запуска запоминает уже открытое без поздравлений.
+let giftsReady = false, giftT = 0;
+const GIFT_LABEL = { hat: 'giftOg', neck: 'giftOg', glasses: 'giftOg', skin: 'giftOg', rwall: 'giftHome', floor: 'giftHome', window: 'giftHome', room: 'giftHome', theme: 'giftTheme' };
+const giftLabel = (id) => GIFT_LABEL[byId(id)?.cat] || 'giftNew';
+function checkGifts(delay = 1200) {
+  if (!giftsReady) return;
+  clearTimeout(giftT);
+  giftT = setTimeout(() => {
+    if (location.hash.startsWith('#/read/')) return; // в читалке не отвлекаем — поздравим после
+    const fresh = freshUnlocks();
+    for (const id of fresh.slice(0, 3)) badgeToast({ node: itemIcon(id, 30), label: t(giftLabel(id)), name: t('it_' + id) });
+    const tab = document.querySelector('.tab.world-tab');
+    if (fresh.length && tab && !tab.querySelector('.tab-dot')) tab.append(h('i', { class: 'tab-dot', 'aria-hidden': 'true' }));
+  }, delay);
+}
+initJourney().then(() => {
+  freshUnlocks();
+  giftsReady = true;
+  // Сезонная тема закончилась (например, «Зимний вечер» после декабря) — возвращаем «Сказочную книжку»
+  if (!currentThemeOk()) {
+    const was = settings.uiTheme;
+    setSetting('uiTheme', 'fairy');
+    setTimeout(() => toast(t('lkThemeGone', { name: t('it_' + was) }), 3600), 1500);
+  }
+}).catch(() => {});
+onJourney((type) => { if (type === 'change' || type === 'reads') checkGifts(); });
+onStats((type) => { if (type === 'change') checkGifts(2500); });
+onStart(() => checkGifts(600));
+window.addEventListener('hashchange', () => { if (!location.hash.startsWith('#/read/')) checkGifts(1500); });
 
 // ---------------- Оформление ----------------
 onSettings(applyLook);
@@ -113,81 +157,35 @@ async function seedSample() {
 }
 
 // ---------------- Библиотека ----------------
+// Сама библиотека (список и полки, книги без файла) — в library.js
 async function renderLibrary({ animate = false } = {}) {
   const docs = (await listDocs()).filter((d) => !d.deletedAt);
   // Место чтения из быстрой копии, если база не успела его сохранить
   for (const d of docs) if (applyMirror(d)) putDoc(d).catch(() => {});
   syncLibrary(docs);
-  let query = '';
-  const area = h('div', { class: 'lib-content' });
-  const continueDoc = docs.filter((d) => d.lastOpenedAt && d.progress < 0.98).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
   const api = {
-    open: (d) => ctx.go('#/read/' + d.id),
-    actions: docActions,
-    continueDoc,
-    banner: null,
+    root, ctx, docs, animate, addCtx: ctx,
+    loadDocs: listDocs,
+    openDoc: (d) => ctx.go('#/read/' + d.id),
+    docMenu: (d) => docActions(d, api),
+    importFile: (f) => importFromFile(f),
+    installCta,
+    banner: () => supportBanner(),
   };
-  const paint = () => {
-    const q = query.toLowerCase();
-    const items = docs.filter((d) => !q || d.title.toLowerCase().includes(q) || (d.author || '').toLowerCase().includes(q) || (d.preview || '').toLowerCase().includes(q));
-    api.banner = q ? null : supportBanner();
-    api.continueDoc = q ? null : continueDoc;
-    goalEl = q ? null : goalCard(() => ctx.go('#/stats'));
-    area.replaceChildren(...[goalEl, renderView(items, api)].filter(Boolean));
-    if (animate) {
-      animate = false;
-      stagger(area.querySelectorAll(':scope > *, .doc-row, .shelf-book, .grid-item, .compact-row, .car-item'), 12);
-    }
-  };
-  let goalEl = null;
-  // Цель дня обновляется сразу (например, когда её поменяли в статистике)
-  const offStats = onStats((type) => {
-    if (type !== 'change' || !goalEl?.isConnected) return;
-    const fresh = goalCard(() => ctx.go('#/stats'));
-    goalEl.replaceWith(fresh);
-    goalEl = fresh;
-  });
-
-  const header = h('header', { class: 'lib-bar' },
-    h('button', { class: 'icon-btn tinted', 'aria-label': t('settings'), onClick: () => ctx.go('#/settings') }, icon('gear')),
-    h('h1', { text: t('library') }),
-    docs.length ? h('button', { class: 'icon-btn tinted', 'aria-label': t('libraryView'), onClick: () => viewPicker(() => route({ silent: true })) }, icon('grid')) : null,
-    h('button', { class: 'pill', onClick: supportSheet, 'aria-label': t('supportBtn') }, icon('heart', 16), h('span', { class: 'pill-text', text: t('support') })));
-
-  const search = docs.length > 3 ? h('label', { class: 'search' }, icon('search', 18),
-    h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), onInput: (e) => { query = e.target.value; paint(); } })) : null;
-
-  const content = docs.length === 0
-    ? h('div', { class: 'empty' }, h('div', { class: 'empty-ic' }, icon('book', 40)), h('h2', { text: t('emptyTitle') }), h('p', { text: t('emptyText') }),
-        h('button', { class: 'btn primary', onClick: addMenu }, t('addFirst')))
-    : area;
-
-  const fab = h('button', { class: 'fab', onClick: addMenu }, icon('plus'), h('span', { text: t('add') }));
-  const drop = h('div', { class: 'drop-hint', text: t('addFile') });
-
-  const page = h('div', { class: 'library lib-' + settings.libraryView }, header, h('main', { class: 'lib-main' }, installCta(), search, content), fab, drop, tabBar('library'));
-  root.replaceChildren(page);
-  if (docs.length) paint();
-
-  // Перетаскивание файлов на компьютере
-  const onDrag = (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); page.classList.add('dragging'); } };
-  const onLeave = (e) => { if (e.target === page || e.relatedTarget === null) page.classList.remove('dragging'); };
-  const onDrop = async (e) => { e.preventDefault(); page.classList.remove('dragging'); const f = e.dataTransfer?.files?.[0]; if (f) importFromFile(f); };
-  page.addEventListener('dragover', onDrag);
-  page.addEventListener('dragleave', onLeave);
-  page.addEventListener('drop', onDrop);
-  // Полка считает число книг в ряду по ширине экрана — перерисовываем при повороте
-  let rt = 0, lastW = window.innerWidth;
-  const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { if (Math.abs(window.innerWidth - lastW) > 40 && docs.length) { lastW = window.innerWidth; paint(); } }, 200); };
-  window.addEventListener('resize', onResize);
-  return () => { window.removeEventListener('resize', onResize); clearTimeout(rt); offStats(); };
+  return renderLibraryPage(api);
 }
 
-function docActions(d) {
+function docActions(d, api) {
+  const st = docStatus(d);
+  const setDocStatus = async (status) => { d.status = status; d.statusAt = Date.now(); await putDoc(d); s.close(); route({ silent: true }); };
   const s = sheet(h('div', { class: 'menu' },
     h('h3', { class: 'sheet-title', text: d.title }),
     h('button', { class: 'menu-item', onClick: () => { s.close(); ctx.go('#/read/' + d.id); } }, icon('book'), t('read')),
     h('button', { class: 'menu-item', onClick: async () => { d.favorite = !d.favorite; await putDoc(d); s.close(); route({ silent: true }); } }, icon('star'), d.favorite ? t('unfavorite') : t('favorite')),
+    st === 'reading' ? h('button', { class: 'menu-item', onClick: () => setDocStatus('paused') }, icon('moon'), t('lbPause')) : null,
+    st === 'paused' || (st === 'want' && d.status === 'want') ? h('button', { class: 'menu-item', onClick: () => setDocStatus('') }, icon('play'), t('lbUnpause')) : null,
+    st === 'reading' && !d.finishedAt ? h('button', { class: 'menu-item', onClick: () => setDocStatus('want') }, icon('bookmark'), t('lbToWant')) : null,
+    h('button', { class: 'menu-item', onClick: () => { s.close(); setTimeout(() => putOnShelf({ key: bookKey(d.title, d.author, d.wordCount), title: d.title }, api || { repaint: () => route({ silent: true }) }), 200); } }, icon('shelves'), t('lsPutOn')),
     d.sample ? null : h('button', { class: 'menu-item', onClick: () => {
       s.close();
       if (d.publishedAt && d.cloudId) ctx.go('#/portal/b/' + d.cloudId);
@@ -201,6 +199,17 @@ function docActions(d) {
       route({ silent: true });
       toastAction(t('movedToTrash'), t('undo'), async () => { delete d.deletedAt; d.restoredAt = Date.now(); await putDoc(d); route({ silent: true }); });
     } }, icon('trash'), t('delete'))));
+}
+
+/** К книге без файла прикрепили файл: дальше она читается в Fixa */
+async function attachFile(trackId, file) {
+  const { getTrack, attachDoc } = await import('./tracks.js');
+  const tr = getTrack(trackId);
+  if (!tr) return;
+  const doc = await importFromFile(file, { trackId, ...(tr.genre ? { genre: tr.genre } : {}) });
+  if (!doc) return;
+  await attachDoc(trackId, doc.id);
+  toast(t('tkAttached'));
 }
 
 // ---------------- Счётчик посетителей ----------------
@@ -245,32 +254,12 @@ function installCta() {
 }
 
 // ---------------- Добавление текста ----------------
-
-function addMenu() {
-  haptic();
-  // Лимит проверяем заранее: Safari открывает выбор файла только синхронно по нажатию
-  // На iOS и Android фильтр accept скрывает FB2/EPUB (у них нет системного типа), поэтому там его не задаём
-  const fileInput = h('input', { type: 'file', class: 'visually-hidden', accept: IS_IOS || IS_ANDROID ? null : ACCEPT, tabindex: '-1',
-    onChange: (e) => { const f = e.target.files?.[0]; s.close(); if (f) importFromFile(f); } });
-  const fileItem = h('label', { class: 'menu-item', role: 'button', tabindex: '0',
-    onClick: (e) => {
-      if (e.target === fileInput) return;
-    },
-    onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } } },
-    icon('book'), h('span', {}, t('addFile'), h('small', { text: 'EPUB · FB2 · PDF · DOCX · TXT' })), fileInput);
-  const s = sheet(h('div', { class: 'menu' },
-    h('h3', { class: 'sheet-title', text: t('add') }),
-    fileItem,
-    h('button', { class: 'menu-item', onClick: () => { s.close(); composeSheet(); } }, icon('pen'), t('addPaste')),
-    h('button', { class: 'menu-item', onClick: () => { s.close(); linkSheet(); } }, icon('link'), t('addLink'))));
-}
-
-async function importFromFile(file) {
+async function importFromFile(file, extra = {}) {
   const overlay = h('div', { class: 'busy', role: 'status' }, h('div', { class: 'spinner' }), h('span', { text: t('importing') }));
   document.body.append(overlay);
   try {
     const book = await importFile(file, (p) => { overlay.lastChild.textContent = `${t('importing')} ${Math.round(p * 100)}%`; });
-    await saveBook(book);
+    return await saveBook(book, true, extra);
   } catch (e) {
     const code = e instanceof ImportError ? e.code : 'emptyFile';
     alertSheet(t('importFailed'), t(code, { n: MAX_FILE_MB }));
@@ -338,7 +327,7 @@ function alertSheet(title, text) {
 const legalUrl = (url) => (lang === 'ru' || lang === 'uk' ? `${url}.${lang}` : url);
 
 // ---------------- Настройки ----------------
-function settingsSheet() {
+function settingsSheet(back = '#/') {
   const langSel = h('select', { class: 'input', 'aria-label': t('language'), onChange: (e) => { setLang(e.target.value); s.close(); route(); } },
     Object.entries(LANGS).map(([k, v]) => h('option', { value: k, selected: k === lang }, v)));
 
@@ -356,29 +345,39 @@ function settingsSheet() {
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/stats'), 220); } }, icon('chart'), t('statsTitle'), h('span', { class: 'chev', text: '›' })),
       h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./speedtest.js').then((m) => m.openSpeedTest(ctx)), 220); } }, icon('bolt'), t('speedTest'), h('span', { class: 'chev', text: '›' }))),
     h('section', { class: 'group' },
-      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./appearance.js').then((m) => m.appearanceSheet(ctx)), 200); } }, icon('textsize'), t('appearance'), h('span', { class: 'chev', text: '›' })),
+      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/me/look'), 220); } }, icon('palette'), t('lookApp'), h('span', { class: 'chev', text: '›' })),
+      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => import('./appearance.js').then((m) => m.appearanceSheet(ctx)), 200); } }, icon('textsize'), t('readingLook'), h('span', { class: 'chev', text: '›' })),
       h('label', { class: 'group-row' }, h('span', { text: t('language') }), langSel),
       'vibrate' in navigator ? h('label', { class: 'group-row switch-row' }, h('span', { text: t('haptics') }),
         h('input', { type: 'checkbox', role: 'switch', checked: settings.haptics !== false, onChange: (e) => { setSetting('haptics', e.target.checked); if (e.target.checked) haptic(12); } })) : null),
     h('section', { class: 'group' },
+      h('button', { class: 'group-row', onClick: () => { s.close(); setTimeout(() => ctx.go('#/me/help'), 220); } }, icon('compass'), t('helpTitle'), h('span', { class: 'chev', text: '›' })),
       h('a', { class: 'group-row', href: legalUrl(CONFIG.privacyUrl), target: '_blank', rel: 'noopener' }, t('privacy')),
       h('a', { class: 'group-row', href: legalUrl(CONFIG.termsUrl), target: '_blank', rel: 'noopener' }, t('terms'))),
     h('p', { class: 'muted small center', text: 'Fixa · v' + CONFIG.version + ' · ' + t('freeForever') }));
 
-  const s = sheet(body, { tall: true, onClose: () => { if (location.hash.startsWith('#/settings')) leaveSheetRoute('#/'); } });
+  const s = sheet(body, { tall: true, onClose: () => { if (location.hash.startsWith('#/settings') || location.hash === '#/me/settings') leaveSheetRoute(back); } });
 }
 
 // ---------------- Онбординг ----------------
+// Для новых: язык → «Привет! Я Огонёк» (Fixa — читалка и дневник чтения) → как работает выделение →
+// имя Огонька → цель дня → первая книга (файлом или по названию) → установка (если можно).
 function onboarding() {
   let page = 0;
   const startLang = lang;
-  const steps = () => ['lang', 'toggle', 'slider', 'list', ...(shouldOfferInstall() ? ['install'] : [])];
+  const steps = () => ['lang', 'hello', 'toggle', 'name', 'goal', ...(shouldOfferInstall() ? ['install'] : []), 'book'];
   const stage = h('div', { class: 'ob-stage' });
   const dots = h('div', { class: 'dots' });
-  const next = h('button', { class: 'btn primary big', onClick: () => { if (page < steps().length - 1) { page++; paint(); } else finish(); } });
-  const el = h('div', { class: 'onboarding', role: 'dialog', 'aria-modal': 'true' }, stage, dots, next);
+  const next = h('button', { class: 'btn primary big', onClick: () => {
+    if (steps()[page] === 'name') saveName();
+    if (steps()[page] === 'goal') markStart('goal'); // цель по умолчанию тоже выбор
+    if (page < steps().length - 1) { page++; paint(); } else finish();
+  } });
+  const el = h('div', { class: 'onboarding v2', role: 'dialog', 'aria-modal': 'true' }, stage, dots, next);
   document.body.append(el);
   syncThemeColor();
+  let ogName = '';
+  let after = null; // что сделать после знакомства (открыть поиск книги и т. п.)
 
   function demo(kind) {
     if (kind === 'lang') {
@@ -392,57 +391,112 @@ function onboarding() {
       const p = h('p', { class: 'preview' });
       let on = false;
       const sw = h('input', { type: 'checkbox', role: 'switch', onChange: (e) => { on = e.target.checked; paintP(); } });
-      const paintP = () => p.replaceChildren(bionicFragment(t('sample'), 0.5, on));
+      const paintP = () => p.replaceChildren(bionicFragment(t('sample'), settings.fixation, on));
       paintP();
       setTimeout(() => { if (!on && sw.isConnected) { sw.checked = on = true; paintP(); } }, 1200);
-      return h('div', {}, p, h('label', { class: 'switch-row' }, h('span', { text: t('bionic') }), sw));
-    }
-    if (kind === 'slider') {
-      const p = h('p', { class: 'preview' });
-      const paintP = () => p.replaceChildren(bionicFragment(t('sample'), settings.fixation, true));
-      paintP();
-      return h('div', {}, p, h('input', { type: 'range', min: 0.2, max: 0.7, step: 0.01, value: settings.fixation, 'aria-label': t('fixation'),
-        onInput: (e) => { setSetting('fixation', Number(e.target.value)); paintP(); } }),
+      return h('div', {}, p, h('label', { class: 'switch-row' }, h('span', { text: t('bionic') }), sw),
+        h('input', { type: 'range', min: 0.2, max: 0.7, step: 0.01, value: settings.fixation, 'aria-label': t('fixation'),
+          onInput: (e) => { setSetting('fixation', Number(e.target.value)); paintP(); } }),
         h('div', { class: 'slider-legend' }, h('small', { text: t('light') }), h('small', { text: t('strong') })));
     }
+    if (kind === 'name') {
+      const input = h('input', { class: 'input ob-name', maxlength: 16, value: ogName, placeholder: t('ogName'), 'aria-label': t('ogNameLabel'), autocomplete: 'off',
+        onInput: (e) => { ogName = e.target.value; } });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); next.click(); } });
+      return h('div', { class: 'ob-namebox' }, input, h('small', { class: 'muted', text: t('obNameNote') }));
+    }
+    if (kind === 'goal') {
+      const goals = [5, 10, 15, 20, 30];
+      const seg = h('div', { class: 'ob-goals', role: 'radiogroup', 'aria-label': t('dailyGoal') }, goals.map((g) => h('button', {
+        class: 'ob-goal' + (stats.goalMin === g ? ' on' : ''), role: 'radio', 'aria-checked': String(stats.goalMin === g),
+        onClick: () => { setGoal(g); markStart('goal'); haptic(); paint(); } }, h('strong', { text: String(g) }), h('small', { text: t('obMin') }))));
+      return h('div', {}, seg, h('p', { class: 'small muted ob-goalnote', text: t('obGoalNote') }));
+    }
+    if (kind === 'book') {
+      const fileInput = h('input', { type: 'file', class: 'visually-hidden', accept: IS_IOS || IS_ANDROID ? null : ACCEPT, tabindex: '-1',
+        onChange: (e) => { const f = e.target.files?.[0]; if (f) { after = () => importFromFile(f); finish(); } } });
+      return h('div', { class: 'ob-books' },
+        h('label', { class: 'ab-path ab-read', role: 'button', tabindex: '0', onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } } },
+          h('span', { class: 'ab-ic', 'aria-hidden': 'true' }, icon('book', 24)),
+          h('span', { class: 'ab-text' }, h('strong', { text: t('abReadTitle') }), h('span', { text: t('abReadText') }), h('b', { text: t('abReadNote') })), fileInput),
+        h('button', { class: 'ab-path ab-track', onClick: () => { after = () => addBookSheet(ctx, { search: true }); finish(); } },
+          h('span', { class: 'ab-ic', 'aria-hidden': 'true' }, icon('paper', 24)),
+          h('span', { class: 'ab-text' }, h('strong', { text: t('abTrackTitle') }), h('span', { text: t('abTrackText') }), h('b', { text: t('abTrackNote') }))));
+    }
     if (kind === 'install') return installGuide({ onInstalled: finish });
-    return h('ul', { class: 'ob-list' }, ['obRow1', 'obRow2', 'obRow3', 'obRow4'].map((k, i) =>
-      h('li', {}, icon(['download', 'book', 'check', 'play'][i], 18), t(k))));
+    return null;
   }
 
   const PAGES = {
     lang: () => ({ icon: 'globe', stroke: true, title: t('obLangTitle'), text: t('obLangText') }),
     toggle: () => ({ icon: 'bolt', title: t('obTitle1'), text: t('obText1') }),
-    slider: () => ({ icon: 'textsize', title: t('obTitle2'), text: t('obText2') }),
-    list: () => ({ icon: 'book', title: t('obTitle3'), text: t('obText3') }),
+    name: () => ({ og: true, title: t('obNameTitle'), text: t('obNameText') }),
+    goal: () => ({ icon: 'flame', title: t('obGoalTitle'), text: t('obGoalText') }),
+    book: () => ({ icon: 'books', title: t('obBookTitle'), text: t('obBookText') }),
     install: () => ({ icon: 'download', stroke: true, title: installTitle(), text: installText() }),
   };
+
+  function hello() {
+    return h('div', { class: 'ob-page ob-hello' },
+      h('div', { class: 'ob-sky', 'aria-hidden': 'true' }, ogonyok({ stage: 1, mood: 'joy', size: 150 })),
+      h('h1', { text: t('obHelloTitle') }),
+      h('p', { class: 'muted', text: t('obHelloText') }),
+      h('div', { class: 'ob-two' },
+        h('div', { class: 'ob-card' }, h('span', { class: 'ab-ic amber', 'aria-hidden': 'true' }, icon('book', 22)),
+          h('span', {}, h('strong', { text: t('obReadT') }), h('small', { text: t('obReadX') }))),
+        h('div', { class: 'ob-card' }, h('span', { class: 'ab-ic sage', 'aria-hidden': 'true' }, icon('paper', 22)),
+          h('span', {}, h('strong', { text: t('obTrackT') }), h('small', { text: t('obTrackX') })))),
+      h('p', { class: 'small muted', text: t('obHelloNote') }));
+  }
 
   function paint() {
     const list = steps();
     page = Math.min(page, list.length - 1);
     const kind = list[page];
-    const p = PAGES[kind]();
-    stage.replaceChildren(h('div', { class: 'ob-page' },
-      h('div', { class: 'app-badge' + (p.stroke ? ' stroke' : '') }, icon(p.icon, 28)),
-      h('h1', {}, ...p.title.split('\n').flatMap((l, i) => (i ? [h('br'), l] : [l]))),
-      h('p', { class: 'muted', text: p.text }), demo(kind)));
+    if (kind === 'hello') stage.replaceChildren(hello());
+    else {
+      const p = PAGES[kind]();
+      stage.replaceChildren(h('div', { class: 'ob-page' },
+        p.og ? h('div', { class: 'ob-og' }, ogonyok({ stage: 1, mood: 'happy', size: 110 })) : h('div', { class: 'app-badge' + (p.stroke ? ' stroke' : '') }, icon(p.icon, 28)),
+        h('h1', {}, ...p.title.split('\n').flatMap((l, i) => (i ? [h('br'), l] : [l]))),
+        h('p', { class: 'muted', text: p.text }), demo(kind)));
+    }
     dots.replaceChildren(...list.map((_, i) => h('span', { class: i === page ? 'on' : '' })));
-    next.textContent = page < list.length - 1 ? t('continue') : t('startReading');
-    el.setAttribute('aria-label', p.title.replace('\n', ' '));
+    next.textContent = kind === 'book' ? t('obLater') : page < list.length - 1 ? t('continue') : t('startReading');
+    el.setAttribute('aria-label', kind === 'hello' ? t('obHelloTitle') : PAGES[kind]().title.replace('\n', ' '));
+    if (kind === 'name') setTimeout(() => stage.querySelector('.ob-name')?.focus(), 350);
   }
 
+  // Имя Огонька — если его ввели
+  function saveName() {
+    const nm = ogName.replace(/\s+/g, ' ').trim().slice(0, 16);
+    if (nm) { setLook({ name: nm }); markStart('name'); }
+  }
   function finish() {
     if (!el.isConnected || el.classList.contains('closing')) return;
+    saveName();
     setSetting('onboarded', true);
+    markWhatsNew(); // новым «Что нового» не нужно — они только что всё увидели
     el.classList.add('closing');
     syncThemeColor();
     if (lang !== startLang) route({ force: true }); // библиотека позади нарисована на прежнем языке
-    setTimeout(() => el.remove(), 250);
+    setTimeout(() => { el.remove(); after?.(); }, 250);
     navigator.storage?.persist?.().catch(() => {});
   }
   window.addEventListener('fixa-installed', finish, { once: true });
   paint();
+}
+
+// ---------------- «Что нового» ----------------
+// Один раз — тем, кто пользовался Fixa до 2.0 (не в читалке и не поверх других листов)
+let wnTimer = 0;
+function maybeWhatsNew() {
+  if (!settings.onboarded || whatsNewSeen()) return;
+  clearTimeout(wnTimer);
+  wnTimer = setTimeout(() => {
+    if (whatsNewSeen() || location.hash.startsWith('#/read/') || document.querySelector('dialog[open], .onboarding')) return;
+    whatsNewSheet(ctx);
+  }, 900);
 }
 
 // ---------------- Роутер ----------------
@@ -457,7 +511,8 @@ function parseHash(hash) {
   if (hash === '#/portal' || hash.startsWith('#/portal/')) return { key: 'portal', sub: hash.slice(9) };
   const u = /^#\/u\/([A-Za-z0-9_]{3,20})$/.exec(hash);
   if (u) return { key: 'user:' + u[1].toLowerCase(), handle: u[1] };
-  if (hash === '#/me') return { key: 'me' };
+  if (hash === '#/me') return { key: 'me', sub: '' };
+  if (hash === '#/me/settings' || hash === '#/me/look' || hash === '#/me/help') return { key: 'me', sub: hash.slice(5) };
   // «Мир» (2.0): главный экран, домик, наряды, карта; «Путь» и «Витрина» — свои экраны внутри «Мира»
   if (hash === '#/journey' || hash === '#/world/path') return { key: 'path' };
   if (hash === '#/shelf' || hash === '#/world/showcase') return { key: 'showcase' };
@@ -470,6 +525,14 @@ function parseHash(hash) {
 
 const rememberSession = (id) => { try { localStorage.setItem('fixa.session', JSON.stringify({ id, at: Date.now() })); } catch {} };
 const forgetSession = () => { try { localStorage.removeItem('fixa.session'); } catch {} };
+
+/** Листы профиля: настройки, оформление, «Как устроена Fixa» */
+function meSub(sub) {
+  if (sub === 'settings') settingsSheet('#/me');
+  else if (sub === 'look') import('./looksheet.js').then((m) => m.lookSheet(ctx));
+  else if (sub === 'help') import('./help.js').then((m) => m.helpSheet(ctx));
+  else if (!sub) document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+}
 
 function librarySub(sub) {
   if (sub === 'settings') settingsSheet();
@@ -517,6 +580,8 @@ async function route(opts = {}) {
       cleanup = r.cleanup; view.onSub = r.onSub;
     } else if (p.key === 'me') {
       cleanup = renderMe(root, ctx, { animate: opts.animate }).cleanup;
+      view.onSub = meSub;
+      if (!opts.silent) meSub(p.sub);
     } else if (p.key === 'world' || p.key.startsWith('world-')) {
       const m = await import('./world.js');
       if (lastKey !== p.key) return; // пока модуль грузился, ушли на другой экран
@@ -689,6 +754,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   const opens = countOpen();
   // Пришли по ссылке на книгу — сначала книга, знакомство с приложением покажем в следующий раз
   if (!settings.onboarded && !bookLink) onboarding();
+  else if (!whatsNewSeen()) { maybeWhatsNew(); window.addEventListener('hashchange', maybeWhatsNew); }
   else if (opens > 1) maybeRemind('open');
   handleShare();
   // Открытие файлов из системы (установленное PWA на Android/ПК)

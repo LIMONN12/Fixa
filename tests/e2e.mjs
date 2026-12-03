@@ -68,8 +68,9 @@ const importFixture = async (file) => {
   await closeSheets();
   await page.goto(url + '/#/');
   await closeSheets();
-  await page.locator('.fab').click();
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }).catch(() => null), page.locator('.menu-item').first().click()]);
+  await page.locator('.lb-add').click();
+  await page.waitForSelector('dialog .ab');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }).catch(() => null), page.locator('dialog .ab-read').click()]);
   if (!chooser) return false;
   await chooser.setFiles(FIX + file);
   await page.waitForTimeout(900);
@@ -96,20 +97,27 @@ await step('Онбординг (RU), после него нет пейвола',
   assert((await page.textContent('.ob-page h1')).includes('Выберите язык'));
   await shot('00-onboarding-lang');
   await page.click('.onboarding .btn.primary');
+  assert((await page.textContent('.ob-page h1')).includes('Огонёк'), 'знакомство с Огоньком');
+  assert((await page.textContent('.ob-page')).includes('Отмечай любые книги'), 'два вида книг');
+  await page.click('.onboarding .btn.primary');
   assert((await page.textContent('.ob-page h1')).includes('Читайте'));
+  await page.click('.onboarding .btn.primary');
+  await page.fill('.ob-name', 'Искорка');
   await finishOnboarding(page);
   await page.waitForTimeout(600);
-  assert((await page.locator('dialog[open]').count()) === 0, 'после онбординга открылось окно');
+  assert((await page.locator('dialog[open]').count()) === 0, 'после онбординга открылось окно («Что нового» новым не показываем)');
+  assert(await page.evaluate(() => JSON.parse(localStorage.getItem('fixa.journey')).look.name === 'Искорка'), 'имя Огонька сохранилось');
   assert((await page.locator('.paywall, .plan').count()) === 0, 'остался пейвол');
 });
 
-await step('Библиотека: кнопка «Поддержать» и баннер Patreon вместо лимитов', async () => {
-  await page.waitForSelector('.doc-row');
-  assert((await page.locator('.pill', { hasText: 'Поддержать' }).count()) === 1);
+await step('Библиотека: баннер Patreon вместо лимитов, «Поддержать» — в профиле', async () => {
+  await page.waitForSelector('.lb-row');
   assert((await page.locator('.support-banner').count()) === 1);
   assert((await page.locator('.limit').count()) === 0);
   await shot('01-library');
-  await page.click('.pill');
+  await page.goto(url + '/#/me');
+  await page.waitForSelector('.page.me .pill');
+  await page.click('.page.me .pill');
   await page.waitForSelector('dialog .support');
   assert((await page.textContent('dialog .support')).includes('Patreon'));
   await shot('02-support');
@@ -126,24 +134,27 @@ await step('Листы закрываются свайпом вниз (за ру
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await page.waitForTimeout(450);
   };
-  await page.locator('.fab').click();
-  await page.waitForSelector('dialog .menu');
+  await page.goto(url + '/#/');
+  await page.locator('.lb-add').click();
+  await page.waitForSelector('dialog .ab');
   await drag('dialog .grabber-zone', 40);
   assert((await page.locator('dialog[open]').count()) === 1, 'короткий свайп закрыл лист');
   await drag('dialog .grabber-zone', 260);
   assert((await page.locator('dialog[open]').count()) === 0, 'свайп за ручку не закрыл');
-  await page.locator('.fab').click();
-  await page.waitForSelector('dialog .menu');
+  await page.locator('.lb-add').click();
+  await page.waitForSelector('dialog .ab');
   await drag('dialog .sheet-title', 260);
   assert((await page.locator('dialog[open]').count()) === 0, 'свайп за заголовок не закрыл');
-  await page.click('.pill');
+  await page.goto(url + '/#/me');
+  await page.click('.page.me .pill');
   await page.waitForSelector('dialog .support');
   await drag('dialog .support p', 260);
   assert((await page.locator('dialog[open]').count()) === 0, 'свайп за содержимое не закрыл');
+  await page.goto(url + '/#/');
 });
 
 await step('Читалка по умолчанию — страницы, выделение работает', async () => {
-  await page.click('.doc-open');
+  await page.click('.lb-row:not(.track) .lb-open');
   await page.waitForSelector('.pg-pages p b');
   assert((await page.locator('.pg-pages p b').count()) > 50);
   assert(await pageInfo(), 'нет номера страницы');
@@ -156,14 +167,14 @@ await step('Без лимита: можно добавить 5+ текстов',
     await page.waitForSelector('.pg-pages p', { timeout: 8000 });
   }
   await page.goto(url + '/#/');
-  await page.waitForSelector('.doc-row');
-  assert((await page.locator('.doc-row').count()) >= 6, 'документов: ' + await page.locator('.doc-row').count());
+  await page.waitForSelector('.lb-row');
+  assert((await page.locator('.lb-row').count()) >= 6, 'документов: ' + await page.locator('.lb-row').count());
 });
 
 // Длинный текст для проверки страниц
 await step('Длинный текст: страниц много, тап справа/слева листает', async () => {
-  await page.locator('.fab').click();
-  await page.locator('.menu-item').nth(1).click();
+  await page.locator('.lb-add').click();
+  await page.locator('dialog .ab-small .pill').nth(0).click();
   const long = Array.from({ length: 80 }, (_, i) => `Абзац номер ${i + 1}. ` + 'Текст для проверки постраничного режима, похожего на Apple Books. '.repeat(4)).join('\n\n');
   await page.fill('dialog textarea', long);
   await page.fill('dialog .compose input', 'Длинная книга');
@@ -280,8 +291,8 @@ await step('Позиция страницы сохраняется', async () =>
   for (let i = 0; i < 3; i++) await tapAt(0.9);
   const was = await pageInfo();
   await page.goto(url + '/#/');
-  await page.waitForSelector('.continue');
-  await page.click('.continue');
+  await page.waitForSelector('.lb-row');
+  await page.locator('.lb-row', { hasText: 'Длинная книга' }).locator('.lb-open').click();
   await page.waitForSelector('.pg-pages p');
   await page.waitForTimeout(400);
   const now = await pageInfo();
@@ -359,7 +370,7 @@ await step('Режим «Лента»: обычная прокрутка', async
 
 await step('EPUB: переход между главами при перелистывании', async () => {
   await page.goto(url + '/#/');
-  await page.locator('.doc-open', { hasText: 'Тестовая книга' }).click();
+  await page.locator('.lb-open', { hasText: 'Тестовая книга' }).click();
   await page.waitForSelector('.pg-pages p');
   await page.click('[aria-label="Главы"]');
   await page.locator('.chapter-item').first().click();
@@ -401,8 +412,8 @@ await step('Уход из книги закрывает Flow, переход з�
 
 await step('Импорт по ссылке без подписки', async () => {
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  await page.locator('.menu-item').nth(2).click();
+  await page.locator('.lb-add').click();
+  await page.locator('dialog .ab-small .pill').nth(1).click();
   await page.fill('dialog input[type=url]', 'https://news.example/article');
   await page.click('dialog .btn.primary');
   await page.waitForSelector('.pg-pages p', { timeout: 8000 });
@@ -414,8 +425,8 @@ await step('Импорт по ссылке без подписки', async () =>
 await step('Напоминание о поддержке после дочитывания (не чаще раза в неделю)', async () => {
   await page.evaluate(() => localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now() - 3 * 864e5, last: 0, opens: 3 })));
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  await page.locator('.menu-item').nth(1).click();
+  await page.locator('.lb-add').click();
+  await page.locator('dialog .ab-small .pill').nth(0).click();
   await page.fill('dialog textarea', 'Короткий текст из пары предложений. Его легко дочитать до конца.');
   await page.click('dialog .btn.primary');
   await page.waitForSelector('.pg-pages p');
@@ -423,7 +434,7 @@ await step('Напоминание о поддержке после дочиты
   await closeSheets();
   // Повторно не показываем
   await page.goto(url + '/#/');
-  await page.locator('.doc-open', { hasText: 'cp1251' }).click();
+  await page.locator('.lb-open', { hasText: 'cp1251' }).click();
   await page.waitForTimeout(2000);
   assert((await page.locator('dialog .support').count()) === 0, 'показано повторно');
 });
@@ -434,51 +445,43 @@ await step('Обложки: EPUB и FB2 из файла, заглушка для
   await importFixture('covered.fb2');
   await page.waitForSelector('.pg-pages p');
   await page.goto(url + '/#/');
-  await page.waitForSelector('.doc-row');
+  await page.waitForSelector('.lb-row');
   await page.waitForTimeout(600);
-  const withImg = await page.locator('.doc-row', { hasText: 'Книга с обложкой' }).locator('.cover.has-img').count();
-  const fb2Img = await page.locator('.doc-row', { hasText: 'FB2 с обложкой' }).locator('.cover.has-img').count();
+  const withImg = await page.locator('.lb-row', { hasText: 'Книга с обложкой' }).locator('.cover.has-img').count();
+  const fb2Img = await page.locator('.lb-row', { hasText: 'FB2 с обложкой' }).locator('.cover.has-img').count();
   assert(withImg === 1 && fb2Img === 1, `epub ${withImg}, fb2 ${fb2Img}`);
-  const rows = await page.locator('.doc-row h3, .doc-row strong, .doc-title').allTextContents();
-  const phEl = page.locator('.doc-row', { hasText: 'Длинная книга' }).first().locator('.cover-ph .ph-title');
+  const rows = await page.locator('.lb-title').allTextContents();
+  const phEl = page.locator('.lb-row', { hasText: 'Длинная книга' }).first().locator('.cover-ph .ph-title');
   await phEl.waitFor({ timeout: 8000 }).catch(() => { throw new Error('нет строки «Длинная книга»: ' + rows.join(' | ')); });
   const ph = await phEl.textContent();
   assert(ph.includes('Длинная книга'), 'заглушка без названия');
 });
 
-await step('Пять видов библиотеки', async () => {
-  const checks = { shelf: '.shelf-row .shelf-plank', grid: '.cover-grid .grid-item', carousel: '.car-track .car-item', compact: '.compact-list .compact-row', list: '.doc-list .doc-row' };
-  let n = 11;
-  for (const [v, sel] of Object.entries(checks)) {
-    await page.goto(url + '/#/');
-    await page.click('[aria-label="Вид библиотеки"]');
-    await page.waitForSelector('.view-picker');
-    if (v === 'shelf') await shot('10-view-picker');
-    await page.locator('.view-picker .menu-item').nth(['list', 'shelf', 'grid', 'carousel', 'compact'].indexOf(v)).click();
-    await page.waitForSelector(sel, { timeout: 4000 });
-    await page.waitForTimeout(500);
-    await shot(`${n++}-view-${v}`);
-  }
-  // В карусели свайп меняет активную книгу
-  await page.click('[aria-label="Вид библиотеки"]');
-  await page.locator('.view-picker .menu-item').nth(3).click();
-  await page.waitForSelector('.car-track');
-  const t1 = await page.textContent('.car-title');
-  await page.locator('.car-track').evaluate((el) => { el.scrollLeft += el.querySelector('.car-item').offsetWidth + 14; });
-  await page.waitForTimeout(500);
-  assert(t1 !== await page.textContent('.car-title'), 'карусель не переключилась');
-  // Долгое нажатие (правый клик) — меню книги
-  await page.locator('.car-item.active').click({ button: 'right' });
+await step('Библиотека: список и полки, меню книги долгим нажатием', async () => {
+  await page.goto(url + '/#/');
+  await page.waitForSelector('.lb-row');
+  await page.click('.lm-btn[aria-label="На полках"]');
+  await page.waitForSelector('.ls-shelf .ls-plank', { timeout: 4000 });
+  await page.waitForTimeout(400);
+  await shot('10-library-shelves');
+  // Встроенные полки по статусу: «Читаю сейчас» есть, на ней прочитанные в Fixa книги
+  assert((await page.locator('.ls-plaque', { hasText: 'Читаю сейчас' }).count()) === 1, 'нет полки «Читаю сейчас»');
+  // Долгое нажатие (правый клик) на книгу — меню книги
+  await page.locator('.ls-book').first().click({ button: 'right' });
   await page.waitForSelector('dialog .menu');
+  assert((await page.textContent('dialog .menu')).includes('На полку'));
   await closeSheets();
-  await page.click('[aria-label="Вид библиотеки"]');
-  await page.locator('.view-picker .menu-item').nth(0).click();
+  // Выбор вида запоминается
+  await page.reload();
+  await page.waitForSelector('.ls-shelf');
+  await page.click('.lm-btn[aria-label="Списком"]');
+  await page.waitForSelector('.lb-list .lb-row');
 });
 
 await step('Flow: длинное слово помещается, буква фокуса по центру', async () => {
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  await page.locator('.menu-item').nth(1).click();
+  await page.locator('.lb-add').click();
+  await page.locator('dialog .ab-small .pill').nth(0).click();
   await page.fill('dialog textarea', 'Достопримечательностьвысокопревосходительство и раз\u00ADры\u00ADвав\u00ADшие «цитата» — тире.');
   await page.click('dialog .btn.primary');
   await page.waitForSelector('.pg-pages p');
@@ -546,9 +549,9 @@ await step('PDF открывается, первая страница стано
   assert((await page.textContent('.pg-pages')).includes('hyphenated word'));
   const title = (await page.textContent('.rd-title strong')).trim();
   await page.goto(url + '/#/');
-  await page.waitForSelector('.doc-row');
+  await page.waitForSelector('.lb-row');
   await page.waitForTimeout(700);
-  const n = await page.locator('.doc-row', { hasText: title }).locator('.cover.has-img').count();
+  const n = await page.locator('.lb-row', { hasText: title }).locator('.cover.has-img').count();
   assert(n === 1, 'у PDF нет обложки: ' + title);
 });
 
@@ -558,7 +561,7 @@ await step('Офлайн-режим', async () => {
   await page.waitForFunction(() => navigator.serviceWorker?.controller, null, { timeout: 8000 });
   await context.setOffline(true);
   await page.reload();
-  await page.waitForSelector('.doc-row', { timeout: 8000 });
+  await page.waitForSelector('.lb-row', { timeout: 8000 });
   await context.setOffline(false);
 });
 
@@ -582,6 +585,7 @@ await sp.addInitScript(() => {
   days[key(0)] = { ms: 15 * 60000 - 3000, words: 3000, pages: 20, flow: 0 };
   localStorage.setItem('fixa.stats', JSON.stringify({ v: 1, days, goalMin: 15, booksFinished: 0, unlocked: {}, tests: [], flowBest: 0, flags: {}, bestStreak: 0, librarySize: 0 }));
   localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
+  localStorage.setItem('fixa.whatsnew', '2');
   localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
 });
 const hexToRgb = (hex) => { const n = parseInt(hex.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
@@ -620,7 +624,7 @@ await step('Цель дня в библиотеке: минуты и серия'
 
 await step('Время чтения засчитывается: цель выполнена, конфетти и достижения', async () => {
   await checkTint('bg', 'библиотека');
-  await sp.click('.doc-open');
+  await sp.click('.lb-row:not(.track) .lb-open');
   await sp.waitForSelector('.pg-pages p');
   // Листаем — это активность; через ≤5 с сессия добавит время и цель будет выполнена
   const box = await sp.locator('.pg-stage').boundingBox();
@@ -783,7 +787,7 @@ await step('Десктоп (EN): страницы, колёсико листае
   await dp.waitForSelector('.onboarding');
   await finishOnboarding(dp);
   await dp.waitForTimeout(400);
-  await dp.click('.doc-open');
+  await dp.click('.lb-row:not(.track) .lb-open');
   await dp.waitForSelector('.pg-pages p b');
   await dp.screenshot({ path: SHOTS + '10-desktop.png' });
   const ft = await dp.textContent('.rd-foot-page');
@@ -796,26 +800,36 @@ const fp = await fresh.newPage();
 const freshErrors = [];
 fp.on('pageerror', (e) => freshErrors.push(e.message));
 fp.on('console', (m) => { if (m.type() === 'error') freshErrors.push(m.text()); });
-await step('Виды библиотеки без баннера: обложки нормального размера', async () => {
+await step('Список и полки без баннера: обложки нормального размера; «Что нового» — один раз', async () => {
   await fp.addInitScript(() => {
     localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: 0, opens: 1 }));
   });
-  for (const v of ['shelf', 'grid', 'carousel', 'compact', 'list']) {
-    await fp.evaluate?.(() => {}).catch(() => {});
+  let first = true;
+  for (const v of ['shelves', 'list']) {
     await fp.goto(url + '/#/');
-    await fp.evaluate((view) => localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true, libraryView: view })), v);
+    await fp.evaluate((mode) => localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true, libMode: mode })), v);
     await fp.reload();
-    try { await fp.waitForSelector('.cover', { timeout: 15000 }); }
+    try { await fp.waitForSelector('.lb-box .cover', { timeout: 15000 }); }
     catch (e) {
       await fp.screenshot({ path: SHOTS + '99-fresh-fail.png' });
       const info = await fp.evaluate(() => `${location.href} | dialogs ${document.querySelectorAll('dialog[open]').length} | ${(document.querySelector('#app')?.innerHTML || '').replace(/<svg.*?<\/svg>/g, '').slice(0, 900)}`).catch((x) => String(x));
       throw new Error(`${v}: нет обложек — ${info} | ошибки: ${freshErrors.join(' ; ')}`);
     }
-    await fp.waitForTimeout(300);
-    const w = await fp.evaluate(() => Math.min(...[...document.querySelectorAll('.lib-content .cover')].map((c) => c.getBoundingClientRect().width)));
+    // Тот, кто пользовался Fixa до 2.0, один раз видит «Что нового»
+    if (first) {
+      await fp.waitForSelector('dialog .wn', { timeout: 5000 });
+      await fp.screenshot({ path: SHOTS + '17-whats-new.png' });
+      await fp.keyboard.press('Escape');
+      await fp.waitForTimeout(400);
+      first = false;
+    } else {
+      await fp.waitForTimeout(1500);
+      assert((await fp.locator('dialog .wn').count()) === 0, '«Что нового» показано второй раз');
+    }
+    const w = await fp.evaluate(() => Math.min(...[...document.querySelectorAll('.lb-box .cover')].map((c) => c.getBoundingClientRect().width)));
     const mainW = await fp.evaluate(() => document.querySelector('.lib-main').getBoundingClientRect().width);
     assert(w >= 30 && mainW > 400, `${v}: обложка ${w}px, контейнер ${mainW}px`);
-    if (v === 'shelf') await fp.screenshot({ path: SHOTS + '17-shelf-single.png' });
+    if (v === 'shelves') await fp.screenshot({ path: SHOTS + '17-shelves-single.png' });
   }
 });
 

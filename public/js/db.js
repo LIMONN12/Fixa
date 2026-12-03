@@ -2,7 +2,7 @@
 import { mergeJr } from './journey-rules.js';
 
 const DB_NAME = 'fixa';
-const VERSION = 3;
+const VERSION = 4;
 let dbp;
 
 function open() {
@@ -16,6 +16,8 @@ function open() {
       if (!db.objectStoreNames.contains('covers')) db.createObjectStore('covers', { keyPath: 'id' });
       // «Путь читателя»: прочтения (остаются, даже если книгу удалили из библиотеки)
       if (!db.objectStoreNames.contains('reads')) db.createObjectStore('reads', { keyPath: 'id' });
+      // Книги без файла (бумажные, аудио, в другом приложении) — Fixa 2.0
+      if (!db.objectStoreNames.contains('tracks')) db.createObjectStore('tracks', { keyPath: 'id' });
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -122,6 +124,22 @@ export function putReads(list) {
 
 export function deleteReads(ids) {
   return tx(['reads'], 'readwrite', (t) => { const st = t.objectStore('reads'); for (const id of ids) st.delete(id); });
+}
+
+// ---------------- Книги без файла ----------------
+export function listTracks() {
+  return tx(['tracks'], 'readonly', (t) => req2p(t.objectStore('tracks').getAll()));
+}
+
+export function putTracks(list) {
+  return tx(['tracks'], 'readwrite', (t) => { const st = t.objectStore('tracks'); for (const r of list) st.put(r); });
+}
+
+export function deleteTracks(ids) {
+  return tx(['tracks', 'covers'], 'readwrite', (t) => {
+    const st = t.objectStore('tracks'), cv = t.objectStore('covers');
+    for (const id of ids) { st.delete(id); cv.delete('t:' + id); }
+  });
 }
 
 /** Просим браузер не удалять данные при нехватке места */

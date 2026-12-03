@@ -41,7 +41,7 @@ async function device(name, { ua = UA.chrome, width = 412, height = 915, dpr = 2
     window.__fixaNoVT = true;
     window.__csp = window.__csp || [];
     document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-    if (onboarded && !localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
+    if (onboarded && !localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true })); localStorage.setItem('fixa.whatsnew', '2');
     if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
     if (standalone) Object.defineProperty(navigator, 'standalone', { get: () => true });
   }, { onboarded, standalone });
@@ -181,7 +181,7 @@ const { page } = A;
 
 await step('360 px: библиотека, портал, профиль, настройки, оформление — ничего не вылезает', async () => {
   await page.goto(url + '/#/');
-  await page.waitForSelector('.doc-row, .cover');
+  await page.waitForSelector('.lb-row, .cover');
   await page.waitForTimeout(500);
   await noOverflow(page, 'библиотека');
   await page.screenshot({ path: SHOTS + 'android-10-library-360.png' });
@@ -204,8 +204,8 @@ await step('360 px: библиотека, портал, профиль, наст
 
 await step('Выбор файла на Android без фильтра типов (иначе FB2/EPUB серые)', async () => {
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  await page.waitForSelector('dialog .menu');
+  await page.locator('.lb-add').click();
+  await page.waitForSelector('dialog .ab');
   const accept = await page.$eval('dialog input[type=file]', (i) => i.getAttribute('accept'));
   assert(accept === null, 'accept=' + accept);
   await page.keyboard.press('Escape');
@@ -214,15 +214,15 @@ await step('Выбор файла на Android без фильтра типов 
 
 await step('Читалка на 360 px и шрифты Android: Lora/Bitter/Montserrat вместо отсутствующих', async () => {
   await page.goto(url + '/#/');
-  await page.locator('.doc-row').first().locator('.doc-open').click();
+  await page.locator('.lb-row').first().locator('.lb-open').click();
   await page.waitForSelector('.pg-pages p');
   await page.waitForTimeout(500);
   await noOverflow(page, 'читалка');
   // Шрифт подгружается, как только его образец «Aa» появляется в листе оформления
-  const loaded = page.waitForResponse((r) => r.url().endsWith('/fonts/lora.woff') && r.ok(), { timeout: 8000 });
+  // (в 2.0 Lora — ещё и шрифт заголовков, поэтому к этому моменту он уже загружен)
   await page.click('[aria-label="Оформление"]');
   await page.waitForSelector('.appearance');
-  await loaded;
+  await page.waitForFunction(() => document.fonts.check('16px "Fixa Lora"'), null, { timeout: 8000 });
   const labels = await page.$$eval('.font-btn small', (els) => els.map((e) => e.textContent));
   assert(labels.includes('Lora') && labels.includes('Bitter') && labels.includes('Montserrat') && labels.includes('Noto Serif') && labels.includes('Roboto'), 'подписи: ' + labels.join(', '));
   assert(!labels.includes('Palatino') && !labels.includes('Rounded'), 'лишние: ' + labels.join(', '));

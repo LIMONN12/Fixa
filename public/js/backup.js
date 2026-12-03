@@ -8,7 +8,8 @@ import { gunzipText, compressionSupported } from './cloud.js';
 import { b64uEnc, b64uDec } from './bytes.js';
 import { forgetCover, coverEl } from './covers.js';
 import { cachedMe } from './api.js';
-import { exportReads, importReads } from './journey.js';
+import { exportReads, importReads, state as jstate, touch } from './journey.js';
+import { exportTracks, importTracks } from './tracks.js';
 
 const TRASH_DAYS = 30;
 const DOC_FIELDS = ['id', 'title', 'author', 'source', 'createdAt', 'lastOpenedAt', 'wordCount', 'chapterCount', 'pos', 'progress', 'favorite', 'sample', 'preview', 'finishedAt', 'posAt', 'cloudId', 'cloudOwn', 'publishedAt', 'genre', 'lang', 'series', 'seriesNo', 'year'];
@@ -18,7 +19,10 @@ export async function makeBackup(onProgress) {
   const docs = (await listDocs()).filter((d) => !d.deletedAt);
   // «Путь читателя»: прочтения тоже в копии — без профиля это единственное место, где они хранятся вне устройства
   const reads = await exportReads().catch(() => []);
-  const parts = [`{"app":"fixa","v":1,"exportedAt":${Date.now()},"settings":${JSON.stringify(settings)},"stats":${JSON.stringify(stats)},"reads":${JSON.stringify(reads)},"books":[`];
+  // Fixa 2.0: книги без файла, облик Огонька и полки библиотеки
+  const tracks = await exportTracks().catch(() => []);
+  const extra = { look: jstate.look || {}, lib: jstate.lib || [] };
+  const parts = [`{"app":"fixa","v":1,"exportedAt":${Date.now()},"settings":${JSON.stringify(settings)},"stats":${JSON.stringify(stats)},"reads":${JSON.stringify(reads)},"tracks":${JSON.stringify(tracks)},"v2":${JSON.stringify(extra)},"books":[`];
   let n = 0;
   for (const d of docs) {
     const content = await getContent(d.id).catch(() => null);
@@ -91,6 +95,15 @@ export async function restoreBackup(file, onProgress) {
   }
   if (data.stats) mergeStats(data.stats);
   if (Array.isArray(data.reads)) await importReads(data.reads).catch(() => {});
+  if (Array.isArray(data.tracks)) await importTracks(data.tracks).catch(() => {});
+  // Облик и полки — только если тут ещё ничего не настроено
+  if (data.v2 && typeof data.v2 === 'object') {
+    const { cleanLook, cleanLib } = await import('./items.js');
+    const look = cleanLook(data.v2.look);
+    if (look && !Object.keys(jstate.look || {}).length) { const { at, ...l } = look; jstate.look = l; touch('look'); }
+    const lib = cleanLib({ list: data.v2.lib, at: 1 });
+    if (lib && lib.list.length && !(jstate.lib || []).length) { jstate.lib = lib.list; touch('lib'); }
+  }
   if (data.settings && typeof data.settings === 'object') {
     for (const k of Object.keys(DEFAULTS)) if (k !== 'onboarded' && typeof data.settings[k] === typeof DEFAULTS[k]) setSetting(k, data.settings[k]);
   }

@@ -77,7 +77,8 @@ export function renderShelf(root, ctx, { animate = false } = {}) {
     else if (section === 'reread') { const f = list.filter((b) => b.times > 1); body = f.length ? renderBooks(f, v, open) : empty('shEmptyReread'); }
     else if (section === 'comeback') { const f = list.filter((b) => b.comeback); body = f.length ? renderBooks(f, v, open) : empty('shEmptyComeback'); }
     else if (section === 'genres') body = groups(list, (b) => (GENRES.includes(b.genre) ? b.genre : 'other'), (g) => t('g_' + g), v, open, (a, b) => GENRES.indexOf(a) - GENRES.indexOf(b));
-    else if (section === 'years') body = groups(list, (b) => String(new Date(b.finished).getFullYear()), (y) => y, v, open, (a, b) => b.localeCompare(a));
+    // Добавленные «уже прочитанными» — без года (когда их читали, неизвестно)
+    else if (section === 'years') body = groups(list, (b) => (b.last?.kind === 2 ? '0' : String(new Date(b.finished).getFullYear())), (y) => (y === '0' ? t('shEarlier') : y), v, open, (a, b) => b.localeCompare(a));
     else if (section === 'authors') body = authorGroups(list, v, open);
     else if (section === 'series') body = seriesList(list, open) || empty('shEmptySeries');
     else if (section === 'shelves') body = shelvesSection(list, v, open, paint);

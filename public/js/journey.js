@@ -269,6 +269,47 @@ export async function updateRead(id, patch) {
   return r;
 }
 
+/**
+ * Книга без файла прочитана. Страницы отмечали — прочтение «бумажное» (половина награды по доле страниц),
+ * не отмечали — «уже прочитано» (немного опыта, не больше 30 книг). Возвращает то же, что recordCompletion.
+ */
+export async function recordTrackRead(tr, { rating = 0, genre = '' } = {}) {
+  await initJourney();
+  const same = allReads().filter((r) => r.key === tr.key);
+  const n = same.length ? Math.max(...same.map((r) => r.n | 0)) + 1 : 1;
+  const pages = Math.max(0, tr.pages | 0);
+  const marked = pages ? Math.min(pages, tr.page | 0) : 0;
+  const kind = marked > 0 ? 1 : 2;
+  const now = Date.now();
+  const read = {
+    id: crypto.randomUUID(), key: tr.key, n, kind, docId: '', cloudId: '', trackId: tr.id,
+    title: String(tr.title || '').slice(0, 200), author: String(tr.author || '').slice(0, 200),
+    lang: tr.lang || '', genre: GENRES.includes(genre || tr.genre) ? genre || tr.genre : '',
+    series: String(tr.series || '').slice(0, 200), seriesNo: tr.seriesNo || 0, year: tr.year || 0,
+    // Число страниц нужно и «уже прочитанной» — для корешка на Витрине (опыт за неё от страниц не зависит)
+    words: pages * RULES.wordsPerPage, readWords: kind === 1 ? marked * RULES.wordsPerPage : 0, readMs: Math.round(tr.ms || 0),
+    started: Math.min(tr.started || tr.added || now, now), finished: now,
+    rating: Math.max(0, Math.min(5, rating | 0)), fav: false, comeback: false, legacy: false, deleted: false, memory: '',
+    updated: now, dirty: 1,
+  };
+  const before = journey();
+  let fresh = [];
+  quiet++;
+  quietFresh = [];
+  try {
+    reads.push(read);
+    cache = null;
+    check();
+    fresh = quietFresh;
+  } finally { quiet--; quietFresh = []; }
+  await putReads([read]).catch((e) => console.warn(e));
+  const after = journey();
+  emit('reads');
+  emit('change');
+  scheduleJourneySync(2000);
+  return { read, before, after, fresh, bookXp: after.breakdown.books - before.breakdown.books, achXp: after.breakdown.achievements - before.breakdown.achievements };
+}
+
 // ---------------- Книги «Прочитанного» ----------------
 /**
  * Прочтения, собранные по книгам: одна книга — одна запись, сколько бы раз её ни перечитывали.
@@ -353,7 +394,11 @@ export function touch(kind) {
 export function saveLocal() { saveState(); }
 
 // ---------------- Синхронизация с профилем ----------------
-const OUT = ['id', 'key', 'n', 'title', 'author', 'lang', 'genre', 'series', 'seriesNo', 'year', 'words', 'readWords', 'readMs', 'started', 'finished', 'rating', 'fav', 'legacy', 'comeback', 'deleted', 'memory'];
+const OUT = ['id', 'key', 'n', 'title', 'author', 'lang', 'genre', 'series', 'seriesNo', 'year', 'words', 'readWords', 'readMs', 'started', 'finished', 'rating', 'fav', 'legacy', 'comeback', 'deleted', 'memory', 'kind'];
+
+// Другие данные, которые ездят вместе с «Путём» (книги без файла): { collect(), absorb(res), pending(), reset() }
+const parts = [];
+export function syncPart(p) { parts.push(p); }
 const toServer = (r) => Object.fromEntries(OUT.filter((k) => r[k] !== undefined && r[k] !== null).map((k) => [k, r[k]]));
 const fromServer = (s) => ({
   ...s, fav: !!s.fav, legacy: !!s.legacy, comeback: !!s.comeback, deleted: !!s.deleted, docId: '', cloudId: '', dirty: 0,
@@ -377,6 +422,7 @@ export function syncJourney() {
       state.owner = me.handle;
       state.pulled = 0;
       for (const r of reads) r.dirty = 1;
+      for (const p of parts) await p.reset?.();
       saveState();
     }
     // Сервер считает опыт и по статистике — она уходит первой
@@ -387,10 +433,13 @@ export function syncJourney() {
     for (let round = 0; round < 20; round++) {
       const dirty = pending().slice(0, 50);
       const sent = new Map(dirty.map((r) => [r.id, r.updated]));
-      res = await api('/api/me/journey', { method: 'PUT', body: { reads: dirty.map(toServer), since: state.pulled || 0, title: state.title || '', shelves: { list: shelves(), at: state.shelvesAt || 0 }, look: { ...(state.look || {}), at: state.lookAt || 0 }, lib: { list: Array.isArray(state.lib) ? state.lib : [], at: state.libAt || 0 } } });
+      const body = { reads: dirty.map(toServer), since: state.pulled || 0, title: state.title || '', shelves: { list: shelves(), at: state.shelvesAt || 0 }, look: { ...(state.look || {}), at: state.lookAt || 0 }, lib: { list: Array.isArray(state.lib) ? state.lib : [], at: state.libAt || 0 } };
+      const sentParts = parts.map((p) => p.collect(body));
+      res = await api('/api/me/journey', { method: 'PUT', body });
       for (const id of res.skipped || []) skipped.add(id);
+      for (let i = 0; i < parts.length; i++) await parts[i].absorb(res, sentParts[i]);
       await absorb(res, sent);
-      if (!res.more && !pending().length) break;
+      if (!res.more && !pending().length && !parts.some((p) => p.more(res))) break;
     }
     return res?.journey || null;
   })().finally(() => { syncing = null; });
@@ -494,6 +543,7 @@ export async function importReads(list) {
       words, readWords: Math.min(words, Math.round(num(x.readWords, 5e6))), readMs: Math.round(num(x.readMs, 365 * DAY)),
       started: num(x.started, 4e12), finished: num(x.finished, 4e12) || Date.now(), rating: Math.min(5, Math.max(0, x.rating | 0)),
       fav: !!x.fav, comeback: !!x.comeback, legacy: !!x.legacy, deleted: !!x.deleted, memory: str(x.memory, 1000), updated: Date.now(), dirty: 1,
+      kind: x.kind === 1 || x.kind === 2 ? x.kind : 0,
     });
   }
   if (!add.length) return 0;
@@ -509,7 +559,7 @@ export async function importReads(list) {
 
 /** Для тестов */
 export async function _resetJourney() {
-  Object.assign(state, { v: 1, seen: 0, title: '', migrated: 0, pulled: 0, owner: '', visited: 0, shelves: [], shelvesAt: 0, shelfView: 'spines' });
+  Object.assign(state, { v: 1, seen: 0, title: '', migrated: 0, pulled: 0, owner: '', visited: 0, shelves: [], shelvesAt: 0, shelfView: 'spines', look: {}, lookAt: 0, lib: [], libAt: 0, start: {}, tpulled: 0 });
   saveState();
   reads = null; ready = null; cache = null;
 }

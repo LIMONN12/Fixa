@@ -6,6 +6,7 @@ import { installMockWeb } from './mockweb.mjs';
 import { createD1 } from './d1shim.mjs';
 import { handlePortal } from '../server/portal.js';
 import { bookPage, BOOK_PATH } from '../server/share.js';
+import { catalogCover, COVER_PATH } from '../server/catalog.js';
 
 const ROOT = new URL('../public/', import.meta.url).pathname;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -39,7 +40,9 @@ export async function startServer(port = 0, envExtra = {}) {
         const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !/^(host|connection|content-length|transfer-encoding)$/i.test(k)));
         const request = new Request(url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body });
         if (!fn && url.pathname === '/api/fetch') { res.writeHead(405); return res.end(); }
-        const out = fn ? (req.method === 'POST' ? await fn({ request, env }) : new Response(null, { status: 405 })) : await handlePortal(request, env, { waitUntil() {} });
+        const out = fn ? (req.method === 'POST' ? await fn({ request, env }) : new Response(null, { status: 405 }))
+          : COVER_PATH.test(url.pathname) ? await catalogCover(request, env, { waitUntil() {} })
+          : await handlePortal(request, env, { waitUntil() {} });
         const outHeaders = {};
         out.headers.forEach((v, k) => { outHeaders[k] = k === 'set-cookie' ? v.replace(/; Secure/i, '') : v; });
         res.writeHead(out.status, outHeaders);

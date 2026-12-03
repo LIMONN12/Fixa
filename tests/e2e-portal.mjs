@@ -38,7 +38,7 @@ async function device(name, { noVT = false } = {}) {
     if (noVT) window.__fixaNoVT = true;
     window.__csp = window.__csp || [];
     document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-    if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true }));
+    if (!localStorage.getItem('fixa.settings')) localStorage.setItem('fixa.settings', JSON.stringify({ onboarded: true })); localStorage.setItem('fixa.whatsnew', '2');
     if (!localStorage.getItem('fixa.support')) localStorage.setItem('fixa.support', JSON.stringify({ first: Date.now(), dismissedBanner: Date.now(), last: Date.now(), opens: 1 }));
   }, noVT);
   const cdp = await ctx.newCDPSession(page);
@@ -56,16 +56,17 @@ const toastText = (page, text, timeout = 6000) => page.locator('.toast, .toast-a
 async function importFile(page, file) {
   await closeSheets(page);
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('.menu-item').first().click()]);
+  await page.locator('.lb-add').click();
+  await page.waitForSelector('dialog .ab');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 4000 }), page.locator('dialog .ab-read').click()]);
   await chooser.setFiles(FIX + file);
   await page.waitForSelector('.pg-pages p, .reader .rd-text p', { timeout: 10000 });
 }
 async function pasteBook(page, title, paras = 120) {
   await closeSheets(page);
   await page.goto(url + '/#/');
-  await page.locator('.fab').click();
-  await page.locator('.menu-item').nth(1).click();
+  await page.locator('.lb-add').click();
+  await page.locator('dialog .ab-small .pill').nth(0).click();
   const long = Array.from({ length: paras }, (_, i) => `Абзац ${i + 1}. ` + 'Проверка автопрокрутки и сохранения места чтения в книге. '.repeat(5)).join('\n\n');
   await page.fill('dialog textarea', long);
   await page.fill('dialog .compose input', title);
@@ -73,7 +74,7 @@ async function pasteBook(page, title, paras = 120) {
   await page.waitForSelector('.pg-pages p, .reader .rd-text p', { timeout: 10000 });
 }
 const docMenu = async (page, title) => {
-  await page.locator('.doc-row', { hasText: title }).locator('.doc-more').click();
+  await page.locator('.lb-row', { hasText: title }).locator('.lb-more').click();
   await page.waitForSelector('dialog .menu');
 };
 const pageNo = async (page) => Number(/(\d+)\s+из/.exec((await page.textContent('.rd-foot-page')) || '')?.[1] || 0);
@@ -167,13 +168,13 @@ await step('Гость: ссылка на книгу, скачивание, от
   await page.waitForSelector('.pg-pages p', { timeout: 8000 });
   await page.waitForTimeout(700);
   await page.click('[aria-label="Назад"]');
-  await page.waitForSelector('.doc-row');
+  await page.waitForSelector('.lb-row');
   await page.waitForTimeout(700);
-  assert(await page.locator('.doc-row').count() === 2, 'книга из портала в библиотеке');
+  assert(await page.locator('.lb-row').count() === 2, 'книга из портала в библиотеке');
   // Переходы: обложка ↔ книга (View Transitions), без ошибок
   const vt = await page.evaluate(() => typeof document.startViewTransition === 'function');
   assert(vt, 'View Transitions доступны в Chrome');
-  await page.locator('.doc-row').first().locator('.doc-open').click();
+  await page.locator('.lb-row').first().locator('.lb-open').click();
   const named = await page.waitForFunction(() => document.querySelector('.reader-view')?.style.getPropertyValue('view-transition-name') === 'fx-book', null, { timeout: 3000 }).then(() => true).catch(() => false);
   assert(named, 'страница книги участвует в переходе');
   await page.waitForTimeout(900);
@@ -212,8 +213,8 @@ await step('Облако: синхронизация и восстановлен
   await B.page.locator('.cloud-card button', { hasText: 'Скачать на это устройство' }).click({ timeout: 10000 });
   await toastText(B.page, 'Скачано: 2', 15000);
   await B.page.goto(url + '/#/');
-  await B.page.waitForSelector('.doc-row');
-  assert(await B.page.locator('.doc-row').count() === 3, 'на новом устройстве 2 книги + пример');
+  await B.page.waitForSelector('.lb-row');
+  assert(await B.page.locator('.lb-row').count() === 3, 'на новом устройстве 2 книги + пример');
   await B.ctx.close();
 });
 
@@ -280,18 +281,18 @@ await step('Сессия: после закрытия приложение от�
 await step('Корзина: удаление с отменой и восстановление', async () => {
   const { page } = A;
   await page.goto(url + '/#/');
-  await page.waitForSelector('.doc-row');
-  const n = await page.locator('.doc-row').count();
+  await page.waitForSelector('.lb-row');
+  const n = await page.locator('.lb-row').count();
   await docMenu(page, 'Лента для прокрутки');
   await page.locator('dialog .menu-item.danger').click();
   await page.waitForSelector('.toast-action.show');
   // Подсказка «Отменить» появляется сразу, а библиотека перерисовывается следом (с профилем в фоне идёт синхронизация)
-  await page.waitForFunction((n) => document.querySelectorAll('.doc-row').length === n - 1, n, { timeout: 4000 }).catch(() => {});
-  assert(await page.locator('.doc-row').count() === n - 1, 'книга убрана: ' + n + ' → ' + await page.locator('.doc-row').count() + ' ' + JSON.stringify(await page.evaluate(async () => { const db = await import('/js/db.js'); return [location.hash, document.querySelectorAll('dialog[open]').length, (await db.listDocs()).map((d) => [d.title.slice(0, 12), !!d.deletedAt])]; })));
+  await page.waitForFunction((n) => document.querySelectorAll('.lb-row').length === n - 1, n, { timeout: 4000 }).catch(() => {});
+  assert(await page.locator('.lb-row').count() === n - 1, 'книга убрана: ' + n + ' → ' + await page.locator('.lb-row').count() + ' ' + JSON.stringify(await page.evaluate(async () => { const db = await import('/js/db.js'); return [location.hash, document.querySelectorAll('dialog[open]').length, (await db.listDocs()).map((d) => [d.title.slice(0, 12), !!d.deletedAt])]; })));
   await A.shot('p10-undo');
   await page.click('.toast-action button');
   await page.waitForTimeout(400);
-  assert(await page.locator('.doc-row').count() === n, 'отмена вернула книгу');
+  assert(await page.locator('.lb-row').count() === n, 'отмена вернула книгу');
   await docMenu(page, 'Лента для прокрутки');
   await page.locator('dialog .menu-item.danger').click();
   await page.waitForTimeout(400);
@@ -303,7 +304,7 @@ await step('Корзина: удаление с отменой и восстан
   await closeSheets(page);
   await page.goto(url + '/#/');
   await page.waitForTimeout(300);
-  assert(await page.locator('.doc-row').count() === n, 'книга восстановлена из корзины');
+  assert(await page.locator('.lb-row').count() === n, 'книга восстановлена из корзины');
 });
 
 let backupPath = '';
@@ -325,8 +326,8 @@ await step('Резервная копия: файл и восстановлен�
   await toastText(C.page, 'Добавлено', 15000);
   await closeSheets(C.page);
   await C.page.goto(url + '/#/');
-  await C.page.waitForSelector('.doc-row');
-  assert(await C.page.locator('.doc-row').count() >= 4, 'книги восстановлены: ' + await C.page.locator('.doc-row').count());
+  await C.page.waitForSelector('.lb-row');
+  assert(await C.page.locator('.lb-row').count() >= 4, 'книги восстановлены: ' + await C.page.locator('.lb-row').count());
   await C.ctx.close();
 });
 
