@@ -56,6 +56,8 @@ export async function startServer(port = 0, envExtra = {}) {
       }
       let path = decodeURIComponent(url.pathname);
       if (path.endsWith('/')) path += 'index.html';
+      // Как Cloudflare: /legal/privacy отдаёт privacy.html
+      if (!extname(path) || /\.(ru|uk)$/.test(path)) { try { if ((await stat(join(ROOT, path + '.html'))).isFile()) path += '.html'; } catch {} }
       const file = normalize(join(ROOT, path));
       if (!file.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
       let data;

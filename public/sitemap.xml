@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://fixareading.com/</loc><lastmod>2026-11-30</lastmod></url>
-  <url><loc>https://fixareading.com/legal/privacy.html</loc><lastmod>2026-11-30</lastmod></url>
-  <url><loc>https://fixareading.com/legal/privacy.ru.html</loc><lastmod>2026-11-30</lastmod></url>
-  <url><loc>https://fixareading.com/legal/privacy.uk.html</loc><lastmod>2026-11-30</lastmod></url>
-  <url><loc>https://fixareading.com/legal/terms.html</loc><lastmod>2026-11-30</lastmod></url>
-  <url><loc>https://fixareading.com/legal/terms.ru.html</loc><lastmod>2026-11-30</lastmod></url>
-  <url><loc>https://fixareading.com/legal/terms.uk.html</loc><lastmod>2026-11-30</lastmod></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url><loc>https://fixareading.com/</loc><lastmod>2026-12-03</lastmod></url>
+  <url><loc>https://fixareading.com/legal/privacy</loc><lastmod>2026-12-03</lastmod><xhtml:link rel="alternate" hreflang="en" href="https://fixareading.com/legal/privacy"/><xhtml:link rel="alternate" hreflang="ru" href="https://fixareading.com/legal/privacy.ru"/><xhtml:link rel="alternate" hreflang="uk" href="https://fixareading.com/legal/privacy.uk"/><xhtml:link rel="alternate" hreflang="x-default" href="https://fixareading.com/legal/privacy"/></url>
+  <url><loc>https://fixareading.com/legal/privacy.ru</loc><lastmod>2026-12-03</lastmod><xhtml:link rel="alternate" hreflang="en" href="https://fixareading.com/legal/privacy"/><xhtml:link rel="alternate" hreflang="ru" href="https://fixareading.com/legal/privacy.ru"/><xhtml:link rel="alternate" hreflang="uk" href="https://fixareading.com/legal/privacy.uk"/><xhtml:link rel="alternate" hreflang="x-default" href="https://fixareading.com/legal/privacy"/></url>
+  <url><loc>https://fixareading.com/legal/privacy.uk</loc><lastmod>2026-12-03</lastmod><xhtml:link rel="alternate" hreflang="en" href="https://fixareading.com/legal/privacy"/><xhtml:link rel="alternate" hreflang="ru" href="https://fixareading.com/legal/privacy.ru"/><xhtml:link rel="alternate" hreflang="uk" href="https://fixareading.com/legal/privacy.uk"/><xhtml:link rel="alternate" hreflang="x-default" href="https://fixareading.com/legal/privacy"/></url>
+  <url><loc>https://fixareading.com/legal/terms</loc><lastmod>2026-12-03</lastmod><xhtml:link rel="alternate" hreflang="en" href="https://fixareading.com/legal/terms"/><xhtml:link rel="alternate" hreflang="ru" href="https://fixareading.com/legal/terms.ru"/><xhtml:link rel="alternate" hreflang="uk" href="https://fixareading.com/legal/terms.uk"/><xhtml:link rel="alternate" hreflang="x-default" href="https://fixareading.com/legal/terms"/></url>
+  <url><loc>https://fixareading.com/legal/terms.ru</loc><lastmod>2026-12-03</lastmod><xhtml:link rel="alternate" hreflang="en" href="https://fixareading.com/legal/terms"/><xhtml:link rel="alternate" hreflang="ru" href="https://fixareading.com/legal/terms.ru"/><xhtml:link rel="alternate" hreflang="uk" href="https://fixareading.com/legal/terms.uk"/><xhtml:link rel="alternate" hreflang="x-default" href="https://fixareading.com/legal/terms"/></url>
+  <url><loc>https://fixareading.com/legal/terms.uk</loc><lastmod>2026-12-03</lastmod><xhtml:link rel="alternate" hreflang="en" href="https://fixareading.com/legal/terms"/><xhtml:link rel="alternate" hreflang="ru" href="https://fixareading.com/legal/terms.ru"/><xhtml:link rel="alternate" hreflang="uk" href="https://fixareading.com/legal/terms.uk"/><xhtml:link rel="alternate" hreflang="x-default" href="https://fixareading.com/legal/terms"/></url>
 </urlset>

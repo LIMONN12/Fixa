@@ -315,8 +315,9 @@ function alertSheet(title, text) {
   const s = sheet(h('div', { class: 'alert' }, h('h3', { class: 'sheet-title', text: title }), h('p', { text }), h('button', { class: 'btn primary', onClick: () => s.close() }, t('ok'))));
 }
 
-// Юридические страницы есть на en/ru/uk: /legal/privacy.html, /legal/privacy.ru.html …
-const legalUrl = (url) => (lang === 'ru' || lang === 'uk' ? url.replace(/\.html$/, `.${lang}.html`) : url);
+// Юридические страницы есть на en/ru/uk: /legal/privacy, /legal/privacy.ru … (адреса без .html — такие отдаёт
+// Cloudflare; с .html он перенаправляет, и поисковик считает их «страницами с переадресацией»)
+const legalUrl = (url) => (lang === 'ru' || lang === 'uk' ? `${url}.${lang}` : url);
 
 // ---------------- Настройки ----------------
 function settingsSheet() {
