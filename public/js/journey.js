@@ -2,7 +2,7 @@
 // Правила — в journey-rules.js (общие с сервером), здесь — хранение, учёт прочитанного и синхронизация.
 // Без профиля всё работает на устройстве; с профилем прочтения уходят на сервер, и он считает то же самое.
 import './journey-i18n.js';
-import { computeJourney, bookKey, achievementById, titleFor, coverRange, isCovered, detectLang, isBookDoc, GENRES } from './journey-rules.js';
+import { computeJourney, bookKey, achievementById, titleFor, coverRange, isCovered, detectLang, isBookDoc, GENRES, RULES, pagesOf } from './journey-rules.js';
 import { stats, onStats, setBadgeCheck, announce, saveStats, bookFinished } from './stats.js';
 import { listReads, putReads, deleteReads, listDocs, getDoc, putDoc } from './db.js';
 import { api, cachedMe, onAuth } from './api.js';
@@ -12,7 +12,7 @@ const DAY = 864e5;
 
 function loadState() {
   try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.v === 1) return s; } catch {}
-  return { v: 1, seen: 0, title: '', migrated: 0, pulled: 0, owner: '', visited: 0 };
+  return { v: 1, seen: 0, title: '', migrated: 0, pulled: 0, owner: '', visited: 0, shelves: [], shelvesAt: 0, shelfView: 'spines' };
 }
 export const state = loadState();
 function saveState() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
@@ -167,10 +167,17 @@ export function freshWord(doc, w) {
   return true;
 }
 
+/** Дочитанную книгу начали заново: отсюда считаем повторное прочтение */
+export function startPass(doc) {
+  ensureJr(doc).p = { s: Date.now(), w: 0, ms: 0 };
+}
+
 /** Сессия чтения засчитала время и новые слова — записываем в книгу */
-export function creditReading(doc, { ms = 0, xw = 0 } = {}) {
+export function creditReading(doc, { ms = 0, words = 0, xw = 0 } = {}) {
   const jr = ensureJr(doc);
   const now = Date.now();
+  // Повторное прочтение: в счёт идут все прочитанные слова, не только новые
+  if (jr.p) { jr.p.w = Math.round((jr.p.w + Math.max(0, words)) * 100) / 100; jr.p.ms = Math.round(jr.p.ms + Math.max(0, ms)); }
   if (xw > 0) {
     // Вернулись к книге после месяца перерыва посередине — «Рукописи не горят», если дочитаете
     if (jr.l && now - jr.l >= 30 * DAY && doc.progress >= 0.05 && doc.progress <= 0.9) jr.rv = 1;
@@ -207,7 +214,13 @@ export async function recordCompletion(doc) {
   const same = allReads().filter((r) => r.key === key);
   const n = same.length ? Math.max(...same.map((r) => r.n | 0)) + 1 : 1;
   if (!doc.lang) doc.lang = detectLang(`${doc.title || ''} ${doc.preview || ''}`);
-  const read = makeRead(doc, { n });
+  // Повторное прочтение записываем, только если книгу правда читали заново (хотя бы половину) —
+  // просто открыть дочитанную книгу и пролистать в конец недостаточно
+  const jr = ensureJr(doc);
+  const pass = jr.p || { s: jr.s, w: jr.w || 0, ms: jr.ms || 0 };
+  if (n > 1 && pass.w < RULES.rereadMinShare * (doc.wordCount || 0)) return null;
+  const read = makeRead(doc, n > 1 ? { n, readWords: Math.round(pass.w), readMs: Math.round(pass.ms), started: pass.s || Date.now() } : { n });
+  if (jr.p) { jr.pd = jr.p.s; delete jr.p; }
   const before = journey();
   let fresh = [];
   quiet++;
@@ -215,7 +228,7 @@ export async function recordCompletion(doc) {
   try {
     reads.push(read);
     cache = null;
-    bookFinished(doc); // счётчик книг в статистике; достижения отмечаются тихо
+    if (n === 1) bookFinished(doc); // счётчик книг в статистике; достижения отмечаются тихо
     check();
     fresh = quietFresh;
   } finally { quiet--; quietFresh = []; }
@@ -231,7 +244,7 @@ export async function recordCompletion(doc) {
   };
 }
 
-/** Оценка, жанр, «любимая» у прочтения */
+/** Оценка, жанр, «любимая», воспоминание у прочтения */
 export async function updateRead(id, patch) {
   await initJourney();
   const r = reads.find((x) => x.id === id);
@@ -239,6 +252,8 @@ export async function updateRead(id, patch) {
   if ('rating' in patch) r.rating = Math.max(0, Math.min(5, patch.rating | 0));
   if ('genre' in patch) r.genre = GENRES.includes(patch.genre) ? patch.genre : '';
   if ('fav' in patch) r.fav = !!patch.fav;
+  if ('memory' in patch) r.memory = String(patch.memory || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, 1000);
+  if ('deleted' in patch) r.deleted = !!patch.deleted;
   r.updated = Date.now();
   r.dirty = 1;
   await putReads([r]);
@@ -254,8 +269,80 @@ export async function updateRead(id, patch) {
   return r;
 }
 
+// ---------------- Книги «Прочитанного» ----------------
+/**
+ * Прочтения, собранные по книгам: одна книга — одна запись, сколько бы раз её ни перечитывали.
+ * Оценка и воспоминание — из последнего прочтения, где они есть; «любимая» — если отмечено хоть раз.
+ */
+export function books() {
+  const by = new Map();
+  for (const r of allReads()) {
+    let b = by.get(r.key);
+    if (!b) by.set(r.key, (b = { key: r.key, reads: [] }));
+    b.reads.push(r);
+  }
+  return [...by.values()].map((b) => {
+    const rs = b.reads.sort((x, y) => x.finished - y.finished);
+    const last = rs[rs.length - 1];
+    const latest = (f) => [...rs].reverse().find((r) => r[f])?.[f];
+    return {
+      key: b.key, reads: rs, last, first: rs[0],
+      title: last.title, author: last.author, genre: latest('genre') || '', lang: latest('lang') || '',
+      year: latest('year') || 0, series: latest('series') || '', seriesNo: latest('seriesNo') || 0,
+      words: last.words, pages: pagesOf(last.words), docId: latest('docId') || '',
+      rating: latest('rating') || 0, memory: latest('memory') || '', fav: rs.some((r) => r.fav),
+      comeback: rs.some((r) => r.comeback), times: rs.length, finished: last.finished,
+      readMs: rs.reduce((t, r) => t + (r.readMs || 0), 0),
+    };
+  });
+}
+
+/** Изменить книгу: оценка, жанр и воспоминание — у последнего прочтения, «любимая» и удаление — у всех */
+export async function updateBook(key, patch) {
+  await initJourney();
+  const list = allReads().filter((r) => r.key === key).sort((a, b) => a.finished - b.finished);
+  if (!list.length) return;
+  const last = list[list.length - 1];
+  const own = {}, all = {};
+  for (const k of ['rating', 'genre', 'memory']) if (k in patch) own[k] = patch[k];
+  for (const k of ['fav', 'deleted']) if (k in patch) all[k] = patch[k];
+  if (Object.keys(own).length) await updateRead(last.id, own);
+  if (Object.keys(all).length) for (const r of list) await updateRead(r.id, all);
+}
+
+// ---------------- Свои полки ----------------
+const shelfId = () => Math.random().toString(36).slice(2, 10);
+function shelvesChanged() { state.shelvesAt = Date.now(); saveState(); emit('shelves'); emit('change'); scheduleJourneySync(3000); }
+export const shelves = () => (Array.isArray(state.shelves) ? state.shelves : (state.shelves = []));
+export function addShelf(name) {
+  const n = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!n || shelves().length >= 30) return null;
+  const sh = { id: shelfId(), name: n, keys: [] };
+  shelves().push(sh);
+  shelvesChanged();
+  return sh;
+}
+export function renameShelf(id, name) {
+  const sh = shelves().find((x) => x.id === id);
+  const n = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!sh || !n) return;
+  sh.name = n;
+  shelvesChanged();
+}
+export function removeShelf(id) {
+  state.shelves = shelves().filter((x) => x.id !== id);
+  shelvesChanged();
+}
+export function toggleShelf(id, key) {
+  const sh = shelves().find((x) => x.id === id);
+  if (!sh) return;
+  sh.keys = sh.keys.includes(key) ? sh.keys.filter((k) => k !== key) : [key, ...sh.keys].slice(0, 2000);
+  shelvesChanged();
+}
+export function setShelfView(v) { state.shelfView = v; saveState(); }
+
 // ---------------- Синхронизация с профилем ----------------
-const OUT = ['id', 'key', 'n', 'title', 'author', 'lang', 'genre', 'series', 'seriesNo', 'year', 'words', 'readWords', 'readMs', 'started', 'finished', 'rating', 'fav', 'legacy', 'comeback', 'deleted'];
+const OUT = ['id', 'key', 'n', 'title', 'author', 'lang', 'genre', 'series', 'seriesNo', 'year', 'words', 'readWords', 'readMs', 'started', 'finished', 'rating', 'fav', 'legacy', 'comeback', 'deleted', 'memory'];
 const toServer = (r) => Object.fromEntries(OUT.filter((k) => r[k] !== undefined && r[k] !== null).map((k) => [k, r[k]]));
 const fromServer = (s) => ({
   ...s, fav: !!s.fav, legacy: !!s.legacy, comeback: !!s.comeback, deleted: !!s.deleted, docId: '', cloudId: '', dirty: 0,
@@ -289,7 +376,7 @@ export function syncJourney() {
     for (let round = 0; round < 20; round++) {
       const dirty = pending().slice(0, 50);
       const sent = new Map(dirty.map((r) => [r.id, r.updated]));
-      res = await api('/api/me/journey', { method: 'PUT', body: { reads: dirty.map(toServer), since: state.pulled || 0, title: state.title || '' } });
+      res = await api('/api/me/journey', { method: 'PUT', body: { reads: dirty.map(toServer), since: state.pulled || 0, title: state.title || '', shelves: { list: shelves(), at: state.shelvesAt || 0 } } });
       for (const id of res.skipped || []) skipped.add(id);
       await absorb(res, sent);
       if (!res.more && !pending().length) break;
@@ -335,6 +422,12 @@ async function absorb(res, sent) {
   if (removed.length) await deleteReads(removed).catch(() => {});
   if (changed.size) await putReads([...changed].filter((r) => reads.includes(r))).catch(() => {});
   if (res.cursor) state.pulled = Math.max(state.pulled || 0, res.cursor);
+  // Полки: берём ту версию, что изменили позже (здесь или на другом устройстве)
+  if (res.shelves && Array.isArray(res.shelves.list) && (res.shelves.at || 0) > (state.shelvesAt || 0)) {
+    state.shelves = res.shelves.list;
+    state.shelvesAt = res.shelves.at;
+    emit('shelves');
+  }
   if (res.journey) state.server = { xp: res.journey.xp, level: res.journey.level, at: Date.now() };
   saveState();
   // Дочитанные на другом устройстве книги отмечаем дочитанными и здесь — чтобы не записать их второй раз
@@ -378,7 +471,7 @@ export async function importReads(list) {
       genre: GENRES.includes(x.genre) ? x.genre : '', series: str(x.series, 200), seriesNo: num(x.seriesNo, 9999), year: Math.round(num(x.year, 2100)),
       words, readWords: Math.min(words, Math.round(num(x.readWords, 5e6))), readMs: Math.round(num(x.readMs, 365 * DAY)),
       started: num(x.started, 4e12), finished: num(x.finished, 4e12) || Date.now(), rating: Math.min(5, Math.max(0, x.rating | 0)),
-      fav: !!x.fav, comeback: !!x.comeback, legacy: !!x.legacy, deleted: !!x.deleted, updated: Date.now(), dirty: 1,
+      fav: !!x.fav, comeback: !!x.comeback, legacy: !!x.legacy, deleted: !!x.deleted, memory: str(x.memory, 1000), updated: Date.now(), dirty: 1,
     });
   }
   if (!add.length) return 0;
@@ -394,7 +487,7 @@ export async function importReads(list) {
 
 /** Для тестов */
 export async function _resetJourney() {
-  Object.assign(state, { v: 1, seen: 0, title: '', migrated: 0, pulled: 0, owner: '', visited: 0 });
+  Object.assign(state, { v: 1, seen: 0, title: '', migrated: 0, pulled: 0, owner: '', visited: 0, shelves: [], shelvesAt: 0, shelfView: 'spines' });
   saveState();
   reads = null; ready = null; cache = null;
 }

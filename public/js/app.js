@@ -458,6 +458,7 @@ function parseHash(hash) {
   if (u) return { key: 'user:' + u[1].toLowerCase(), handle: u[1] };
   if (hash === '#/me') return { key: 'me' };
   if (hash === '#/journey') return { key: 'journey' };
+  if (hash === '#/shelf') return { key: 'shelf' };
   if (hash === '#/admin' || hash.startsWith('#/admin/')) return { key: 'admin', sub: hash.slice(8) };
   return { key: 'library', sub: hash.replace(/^#\/?/, '') };
 }
@@ -515,6 +516,10 @@ async function route(opts = {}) {
       const m = await import('./journey-ui.js');
       if (lastKey !== 'journey') return; // пока модуль грузился, ушли на другой экран
       cleanup = m.renderJourney(root, ctx, { animate: opts.animate }).cleanup;
+    } else if (p.key === 'shelf') {
+      const m = await import('./shelf.js');
+      if (lastKey !== 'shelf') return;
+      cleanup = m.renderShelf(root, ctx, { animate: opts.animate }).cleanup;
     } else if (p.key === 'admin') {
       // Панель модератора — отдельный модуль, грузится только у команды; сервер всё равно проверяет права
       if (!cachedMe()?.isAdmin) { history.replaceState(null, '', '#/me'); return route(opts); }
@@ -669,7 +674,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   onAuth((me) => {
     if (me) scheduleSync(1500);
     const nav = document.querySelector('.tabbar');
-    if (nav && !location.hash.startsWith('#/read')) nav.replaceWith(tabBar(view.key === 'admin' ? 'me' : view.key.startsWith('user:') ? 'portal' : TABS.find((k) => k === view.key) || 'library'));
+    if (nav && !location.hash.startsWith('#/read')) nav.replaceWith(tabBar(view.key === 'admin' ? 'me' : view.key === 'shelf' ? 'journey' : view.key.startsWith('user:') ? 'portal' : TABS.find((k) => k === view.key) || 'library'));
   });
   const opens = countOpen();
   // Пришли по ссылке на книгу — сначала книга, знакомство с приложением покажем в следующий раз

@@ -150,6 +150,9 @@ await step('Лист прочтения: жанр можно поменять, �
   await page.click('.jr-book');
   await page.waitForSelector('dialog .jr-read');
   assert(await page.locator('dialog .jr-read .gchip[aria-pressed="true"]', { hasText: 'Фэнтези' }).count() === 1, 'жанр из файла не выбран');
+  // Жанр уже известен — показан только он; список открывается по «Изменить»
+  assert(await page.locator('dialog .jr-read .jr-genres:not(.sh-chips) .gchip').count() === 2, 'список жанров не свёрнут');
+  await page.locator('dialog .jr-read .gchip', { hasText: 'Изменить' }).click();
   await page.locator('dialog .jr-read .gchip', { hasText: 'Детективы' }).click();
   await page.waitForTimeout(400);
   await closeSheets();
@@ -233,6 +236,101 @@ await step('Статистика: строка «Достижения» ведё
   await page.click('dialog .ach-row');
   await page.waitForURL(/#\/journey$/);
   await page.waitForSelector('.jr-hero');
+});
+
+await step('«Прочитанное»: корешки на полках, обложки, список; разделы и поиск', async () => {
+  await page.goto(url + '/#/journey');
+  await page.waitForSelector('.jr-more');
+  await page.click('.jr-more');
+  await page.waitForURL(/#\/shelf$/);
+  await page.waitForSelector('.spine');
+  assert(await page.locator('.spine').count() === 2, 'корешков: ' + await page.locator('.spine').count());
+  assert(await page.locator('.tabbar .journey-tab.on').count() === 1, 'вкладка «Путь» не выделена');
+  await shot('shelf-spines');
+  await page.click('.lib-bar .icon-btn:last-child');
+  await page.waitForSelector('.sh-cover');
+  assert(await page.locator('.sh-cover').count() === 2);
+  await page.click('.lib-bar .icon-btn:last-child');
+  await page.waitForSelector('.sh-row');
+  assert(await page.locator('.sh-row').count() === 2);
+  await page.click('.lib-bar .icon-btn:last-child');
+  await page.waitForSelector('.spine');
+  // Разделы: жанры и годы — группами; серии — с номером следующей книги
+  await page.click('.sh-sections [data-sec="genres"]');
+  await page.waitForSelector('.sh-group');
+  assert(/Детективы/.test(await page.textContent('.sh-content')), 'нет группы жанра');
+  await page.click('.sh-sections [data-sec="series"]');
+  await page.waitForSelector('.sh-serie');
+  assert(/Хроники/.test(await page.textContent('.sh-serie')) && /№3/.test(await page.textContent('.sh-serie')), await page.textContent('.sh-serie'));
+  await page.click('.sh-sections [data-sec="all"]');
+});
+
+await step('Карточка книги: «любимая», воспоминание «У костра», своя полка', async () => {
+  await page.locator('.spine', { hasText: 'Сказка о времени' }).click();
+  await page.waitForSelector('dialog .jr-read');
+  await page.click('dialog .fav-btn');
+  await page.fill('dialog .mm-area', 'Время — тоже сказка.');
+  await page.clock.fastForward(1500);
+  await page.locator('dialog .mm-status', { hasText: 'Сохранено' }).waitFor({ timeout: 4000 });
+  // Новая полка прямо из карточки — книга сразу на ней
+  await page.locator('dialog .sh-chips .gchip.add').click();
+  await page.waitForSelector('dialog .compose input');
+  await page.fill('dialog .compose input', 'Книги, которые меня изменили');
+  await page.locator('dialog .compose .btn.primary').click();
+  await page.locator('dialog .sh-chips .gchip[aria-pressed="true"]', { hasText: 'Книги, которые меня изменили' }).waitFor({ timeout: 4000 });
+  await closeSheets();
+  const r = await page.evaluate(async () => { const m = await import('/js/journey.js'); const b = m.books().find((x) => x.title === 'Сказка о времени'); return { fav: b.fav, memory: b.memory, shelves: m.shelves().map((s) => [s.name, s.keys.length]) }; });
+  assert(r.fav && r.memory === 'Время — тоже сказка.' && r.shelves.length === 1 && r.shelves[0][1] === 1, JSON.stringify(r));
+  await page.click('.sh-sections [data-sec="shelves"]');
+  await page.waitForSelector('.sh-group');
+  assert(/Книги, которые меня изменили · 1/.test(await page.textContent('.sh-content')), await page.textContent('.sh-content'));
+  await page.click('.sh-sections [data-sec="fav"]');
+  await page.waitForSelector('.spine');
+  assert(await page.locator('.spine.fav').count() === 1, 'любимая не отмечена на корешке');
+  await page.click('.sh-sections [data-sec="all"]');
+});
+
+await step('Убрать из «Прочитанного»: книга исчезает, опыт за неё уходит, библиотека не трогается', async () => {
+  const before = (await jr()).xp;
+  await page.locator('.spine', { hasText: 'Старая книга' }).click();
+  await page.waitForSelector('dialog .jr-read');
+  await page.locator('dialog .btn.danger-text').click();
+  await page.locator('dialog .btn', { hasText: 'Удалить' }).last().click();
+  await page.waitForFunction(() => document.querySelectorAll('.spine').length === 1, null, { timeout: 4000 });
+  const after = (await jr()).xp;
+  assert(after <= before - 100, `${before} → ${after}`);
+  const inLibrary = await page.evaluate(async () => { const db = await import('/js/db.js'); return (await db.listDocs()).some((d) => d.title === 'Старая книга' && !d.deletedAt); });
+  assert(inLibrary, 'книга пропала из библиотеки');
+});
+
+await step('Статистика: год чтения (тепловая карта, день по нажатию) и книги в цифрах', async () => {
+  await page.goto(url + '/#/stats');
+  await page.waitForSelector('dialog .hm-grid');
+  assert(await page.locator('dialog .hm-cell:not(.out)').count() >= 365 + 5, 'дней в карте: ' + await page.locator('dialog .hm-cell:not(.out)').count());
+  await page.locator('dialog .hm-cell.now').click();
+  const detail = await page.textContent('dialog .hm-detail');
+  assert(/мин|ч/.test(detail) && /сесси/.test(detail), detail);
+  assert(/Прочитано книг/.test(await page.textContent('dialog .stats')), 'нет «Книг в цифрах»');
+  await closeSheets();
+});
+
+await step('Перечитывание: начали дочитанную книгу сначала и прочитали снова — второе прочтение', async () => {
+  const id = (await docInfo()).id;
+  await page.goto(url + '/#/read/' + id);
+  await page.waitForSelector('.pg-pages p[data-p]');
+  await page.click('.rd-bar [aria-label="Главы"]');
+  await page.locator('dialog .chapter-item').first().click();
+  await page.waitForTimeout(700);
+  for (let i = 0; i < 80 && !(await page.locator('dialog .jr-done').count()); i++) {
+    await page.clock.fastForward(12000);
+    await turn(1);
+  }
+  await page.waitForSelector('dialog .jr-done', { timeout: 5000 });
+  assert(/Прочитана ещё раз/.test(await page.textContent('dialog .jr-done-kicker')), await page.textContent('dialog .jr-done-kicker'));
+  assert(/раза в месяц/.test(await page.textContent('dialog .jr-done')), 'нет объяснения про опыт за перечитывание');
+  await closeSheets();
+  const r = await page.evaluate(async () => { const m = await import('/js/journey.js'); return m.books().find((x) => x.title === 'Сказка о времени').times; });
+  assert(r === 2, 'прочтений: ' + r);
 });
 
 await step('Без ошибок в консоли и нарушений CSP', async () => {

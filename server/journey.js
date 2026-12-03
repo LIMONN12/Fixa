@@ -11,13 +11,14 @@ const BATCH = 50;         // за один запрос
 const PULL = 500;         // отдаём за один запрос
 const MIN_TS = Date.UTC(2015, 0, 1);
 
-const READ_COLS = 'id, key, n, title, author, lang, genre, series, series_no, year, words, read_words, read_ms, started, finished, rating, fav, legacy, comeback, deleted, seq, updated';
+const READ_COLS = 'id, key, n, title, author, lang, genre, series, series_no, year, words, read_words, read_ms, started, finished, rating, fav, legacy, comeback, memory, deleted, seq, updated';
+const MAX_SHELVES = 30;
 
 export const readOut = (r) => ({
   id: r.id, key: r.key, n: r.n, title: r.title, author: r.author, lang: r.lang, genre: r.genre,
   series: r.series, seriesNo: r.series_no, year: r.year, words: r.words, readWords: r.read_words, readMs: r.read_ms,
   started: r.started, finished: r.finished, rating: r.rating, fav: !!r.fav, legacy: !!r.legacy, comeback: !!r.comeback,
-  deleted: !!r.deleted, updated: r.updated,
+  memory: r.memory || '', deleted: !!r.deleted, updated: r.updated,
 });
 
 const str = (v, max) => (typeof v === 'string' ? v.normalize('NFC').replace(CTRL, '').replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -46,7 +47,25 @@ export function cleanRead(x, t) {
     started: Math.min(int(x.started, 0, t + DAY_MS), finished),
     finished,
     rating: int(x.rating, 0, 5), fav: x.fav ? 1 : 0, legacy: x.legacy ? 1 : 0, comeback: x.comeback ? 1 : 0, deleted: x.deleted ? 1 : 0,
+    // Воспоминание «У костра» — личное: видно только владельцу
+    memory: typeof x.memory === 'string' ? x.memory.normalize('NFC').replace(CTRL, '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1000) : '',
   };
+}
+
+/** Свои полки из запроса: до 30 полок, название до 40 знаков, в каждой — ключи книг */
+export function cleanShelves(x) {
+  if (!x || typeof x !== 'object' || !Array.isArray(x.list)) return null;
+  const at = int(x.at, 0, Date.now() + DAY_MS);
+  const list = [];
+  for (const s of x.list.slice(0, MAX_SHELVES)) {
+    if (!s || typeof s !== 'object') continue;
+    const id = typeof s.id === 'string' && /^[\w-]{3,24}$/.test(s.id) ? s.id : null;
+    const name = str(s.name, 40);
+    if (!id || !name) continue;
+    const keys = (Array.isArray(s.keys) ? s.keys : []).filter((k) => typeof k === 'string' && /^h[0-9a-f]{8}$/.test(k)).slice(0, 2000);
+    list.push({ id, name, keys: [...new Set(keys)] });
+  }
+  return { list, at };
 }
 
 const NEXT_SEQ = '(SELECT COALESCE(MAX(seq), 0) + 1 FROM reads)';
@@ -55,16 +74,16 @@ const NEXT_SEQ = '(SELECT COALESCE(MAX(seq), 0) + 1 FROM reads)';
  * Пересчитать итог профиля по его статистике и прочтениям и сохранить (его видят другие).
  * chosen — выбранное звание (undefined — оставить прежний выбор).
  */
-export async function recompute(c, userId, chosen) {
+export async function recompute(c, userId, chosen, shelves) {
   const [st, rd, jr] = await c.db.batch([
     c.db.prepare('SELECT data FROM user_stats WHERE user_id = ?1').bind(userId),
-    c.db.prepare('SELECT n, lang, genre, year, words, read_words, read_ms, started, finished, rating, legacy, comeback FROM reads WHERE user_id = ?1 AND deleted = 0').bind(userId),
+    c.db.prepare('SELECT key, n, lang, genre, year, words, read_words, read_ms, started, finished, rating, legacy, comeback FROM reads WHERE user_id = ?1 AND deleted = 0').bind(userId),
     c.db.prepare('SELECT data FROM journey WHERE user_id = ?1').bind(userId),
   ]);
   const parse = (s) => { try { const v = JSON.parse(s || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
   const s = parse(st.results[0]?.data);
   const reads = rd.results.map((r) => ({
-    n: r.n, lang: r.lang, genre: r.genre, year: r.year, words: r.words, readWords: r.read_words, readMs: r.read_ms,
+    key: r.key, n: r.n, lang: r.lang, genre: r.genre, year: r.year, words: r.words, readWords: r.read_words, readMs: r.read_ms,
     started: r.started, finished: r.finished, rating: r.rating, legacy: !!r.legacy, comeback: !!r.comeback,
   }));
   const j = computeJourney({
@@ -74,9 +93,12 @@ export async function recompute(c, userId, chosen) {
   const prev = parse(jr.results[0]?.data);
   const pick = chosen !== undefined ? chosen : (typeof prev.chosen === 'string' ? prev.chosen : '');
   const title = pick && j.titles.includes(pick) ? pick : j.title;
+  // Полки: сохраняем версию, изменённую позже
+  const had = prev.shelves && Array.isArray(prev.shelves.list) ? prev.shelves : { list: [], at: 0 };
+  const keep = shelves && shelves.at > (had.at || 0) ? shelves : had;
   await c.db.prepare('INSERT INTO journey (user_id, xp, level, title, data, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(user_id) DO UPDATE SET xp = ?2, level = ?3, title = ?4, data = ?5, updated = ?6')
-    .bind(userId, j.xp, j.level, title, JSON.stringify({ chosen: pick, unlocked: j.unlocked, breakdown: j.breakdown }), Date.now()).run();
-  return { xp: j.xp, level: j.level, title, chosen: pick, cur: j.cur, next: j.next, titles: j.titles, unlocked: j.unlocked, breakdown: j.breakdown };
+    .bind(userId, j.xp, j.level, title, JSON.stringify({ chosen: pick, unlocked: j.unlocked, breakdown: j.breakdown, shelves: keep }), Date.now()).run();
+  return { journey: { xp: j.xp, level: j.level, title, chosen: pick, cur: j.cur, next: j.next, titles: j.titles, unlocked: j.unlocked, breakdown: j.breakdown }, shelves: keep };
 }
 
 async function changedSince(c, since) {
@@ -89,8 +111,8 @@ async function changedSince(c, since) {
 async function getJourney(c) {
   requireUser(c);
   const since = clampInt(c.url.searchParams.get('since') || 0, 0, 1e15);
-  const journey = await recompute(c, c.user.id);
-  return out(c, { journey, ...(await changedSince(c, since)) });
+  const { journey, shelves } = await recompute(c, c.user.id);
+  return out(c, { journey, shelves, ...(await changedSince(c, since)) });
 }
 
 async function putJourney(c) {
@@ -113,16 +135,16 @@ async function putJourney(c) {
       if (own && own.user_id !== c.user.id) { skipped.push(r.id); continue; }
       if (own) {
         // Меняться может только то, что человек правит сам; сколько и когда прочитано — нет
-        stmts.push(c.db.prepare(`UPDATE reads SET title = ?1, author = ?2, lang = ?3, genre = ?4, series = ?5, series_no = ?6, year = ?7, rating = ?8, fav = ?9, deleted = ?10, updated = ?11, seq = ${NEXT_SEQ} WHERE id = ?12 AND user_id = ?13`)
-          .bind(r.title, r.author, r.lang, r.genre, r.series, r.series_no, r.year, r.rating, r.fav, r.deleted, t, r.id, c.user.id));
+        stmts.push(c.db.prepare(`UPDATE reads SET title = ?1, author = ?2, lang = ?3, genre = ?4, series = ?5, series_no = ?6, year = ?7, rating = ?8, fav = ?9, deleted = ?10, updated = ?11, memory = ?14, seq = ${NEXT_SEQ} WHERE id = ?12 AND user_id = ?13`)
+          .bind(r.title, r.author, r.lang, r.genre, r.series, r.series_no, r.year, r.rating, r.fav, r.deleted, t, r.id, c.user.id, r.memory));
         accepted.push(r.id);
         continue;
       }
       const dup = byBook.get(`${r.key}:${r.n}`);
       if (dup) { rejected.push({ id: r.id, canonical: readOut(dup) }); continue; }
       if (total >= MAX_READS) { skipped.push(r.id); continue; }
-      stmts.push(c.db.prepare(`INSERT INTO reads (id, user_id, key, n, title, author, lang, genre, series, series_no, year, words, read_words, read_ms, started, finished, rating, fav, legacy, comeback, deleted, seq, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ${NEXT_SEQ}, ?22)`)
-        .bind(r.id, c.user.id, r.key, r.n, r.title, r.author, r.lang, r.genre, r.series, r.series_no, r.year, r.words, r.read_words, r.read_ms, r.started, r.finished, r.rating, r.fav, r.legacy, r.comeback, r.deleted, t));
+      stmts.push(c.db.prepare(`INSERT INTO reads (id, user_id, key, n, title, author, lang, genre, series, series_no, year, words, read_words, read_ms, started, finished, rating, fav, legacy, comeback, deleted, memory, seq, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?23, ${NEXT_SEQ}, ?22)`)
+        .bind(r.id, c.user.id, r.key, r.n, r.title, r.author, r.lang, r.genre, r.series, r.series_no, r.year, r.words, r.read_words, r.read_ms, r.started, r.finished, r.rating, r.fav, r.legacy, r.comeback, r.deleted, t, r.memory));
       byBook.set(`${r.key}:${r.n}`, { ...r, seq: 0, updated: t });
       total++;
       accepted.push(r.id);
@@ -130,9 +152,9 @@ async function putJourney(c) {
     if (stmts.length) await c.db.batch(stmts);
   }
   const chosen = 'title' in body ? (typeof body.title === 'string' && TITLES.some((x) => x.id === body.title) ? body.title : '') : undefined;
-  const journey = await recompute(c, c.user.id, chosen);
+  const { journey, shelves } = await recompute(c, c.user.id, chosen, cleanShelves(body.shelves));
   const since = clampInt(body.since || 0, 0, 1e15);
-  return out(c, { journey, accepted, rejected, skipped, ...(await changedSince(c, since)) });
+  return out(c, { journey, shelves, accepted, rejected, skipped, ...(await changedSince(c, since)) });
 }
 
 /** Уровень и звание для чужого профиля (если есть) */

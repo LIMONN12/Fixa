@@ -32,7 +32,15 @@ test('кривая уровней из ТЗ: 0, 500, 1100, 1800…; звания
 
 test('опыт за книгу: база + страницы, короткие тексты меньше, перечитывание и пролистывание — без опыта', () => {
   assert.equal(readXP(book()), 175, '300 страниц прочитаны целиком');
-  assert.equal(readXP(book({ n: 2 })), 0, 'перечитывание');
+  assert.equal(readXP(book({ n: 2 })), 25, 'перечитывание целиком — четверть базы');
+  assert.equal(readXP(book({ n: 2, readWords: 82500 * 0.3 })), 0, 'открыть дочитанную книгу и пролистать — не перечитывание');
+  assert.equal(readXP(book({ comeback: true })), 225, 'бонус за дочитанную отложенную книгу');
+  // Перечитывание той же книги — не чаще раза в 30 дней
+  const k = bookKey('Одна', 'Книга', 82500);
+  const first = book({ key: k, finished: NOW - 100 * 864e5, started: NOW - 105 * 864e5 });
+  const soon = book({ key: k, n: 2, finished: NOW - 90 * 864e5, started: NOW - 95 * 864e5 });
+  const later = book({ key: k, n: 3, finished: NOW, started: NOW - 5 * 864e5 });
+  assert.equal(computeJourney({ reads: [first, soon, later] }).breakdown.books, 175 + 0 + 25);
   assert.equal(readXP(book({ readWords: 82500 * 0.1, readMs: 60e6 })), 0, 'в Fixa прочитано меньше пятой части');
   assert.equal(readXP(book({ readWords: 82500 * 0.5, readMs: 60e6 })), 138, 'бонус за страницы — пропорционально прочитанному');
   assert.equal(readXP(book({ readMs: 60000 })), 0, 'за минуту книгу не прочитать');
@@ -229,6 +237,27 @@ test('сервер: курсор отдаёт изменения с других
   const left = env.DB.raw.prepare('SELECT (SELECT COUNT(*) FROM reads) AS r, (SELECT COUNT(*) FROM journey) AS j').get();
   assert.deepEqual({ ...left }, { r: 0, j: 0 });
   void auth;
+});
+
+test('сервер: воспоминание «У костра» и свои полки — только владельцу, полки синхронизируются', async () => {
+  const env = newEnv();
+  const { cl } = await user(env, 'reader5');
+  const r = rd({ memory: '  Эта книга научила меня\r\n\r\n\r\n\r\nне сдаваться.  ' });
+  const a = await cl.call('PUT', '/api/me/journey', { reads: [r], since: 0, shelves: { list: [{ id: 'abc1', name: 'Любимые', keys: [r.key, 'плохой'] }, { id: '!', name: 'x' }], at: 1000 } });
+  assert.equal(a.data.reads[0].memory, 'Эта книга научила меня\n\nне сдаваться.');
+  assert.deepEqual(a.data.shelves, { list: [{ id: 'abc1', name: 'Любимые', keys: [r.key] }], at: 1000 });
+  // Более старая версия полок не затирает новую
+  const b = await cl.call('PUT', '/api/me/journey', { shelves: { list: [], at: 500 } });
+  assert.equal(b.data.shelves.list.length, 1);
+  const c2 = await cl.call('PUT', '/api/me/journey', { shelves: { list: [], at: 2000 } });
+  assert.equal(c2.data.shelves.list.length, 0);
+  // Чужие воспоминания не видны на публичной странице
+  const pub = await client(env).call('GET', '/api/users/reader5');
+  assert.equal(JSON.stringify(pub.data).includes('научила'), false);
+  // Убранное из «Прочитанного» опыта не даёт
+  const before = (await cl.call('GET', '/api/me/journey')).data.journey.xp;
+  const del = await cl.call('PUT', '/api/me/journey', { reads: [{ ...r, deleted: true }] });
+  assert.ok(del.data.journey.xp < before, `${before} → ${del.data.journey.xp}`);
 });
 
 test('сервер: выбранное звание сохраняется и показывается, когда открыто', async () => {

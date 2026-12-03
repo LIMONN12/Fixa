@@ -9,7 +9,7 @@ import { openFlow } from './flow.js';
 import { appearanceSheet } from './appearance.js';
 import { createPager, controlAt } from './pager.js';
 import { startSession } from './stats.js';
-import { recordCompletion, coverForward, freshWord, creditReading } from './journey.js';
+import { recordCompletion, coverForward, freshWord, creditReading, startPass } from './journey.js';
 import { detectLang } from './journey-rules.js';
 import { searchBook, snippet, rangesIn, paraHas, cleanPara, MAX_HITS } from './booksearch.js';
 
@@ -163,15 +163,17 @@ export async function renderReader(root, id, ctx) {
     countProgress();
     save();
     mirrorSoon();
+    // Дочитанную книгу начали сначала — это, возможно, повторное прочтение (засчитаем, если прочитают заново)
+    if (doc.finishedAt && didFinish && doc.progress < 0.03) { startPass(doc); didFinish = false; }
     // Прыжок в конец книги (поиск, оглавление) — ещё не «дочитал»
     if (doc.progress >= 1 && Date.now() - jumpedAt > 1500) finished();
   }
 
-  let didFinish = !!doc.finishedAt;
+  let didFinish = !!doc.finishedAt && !doc.jr?.p;
   async function finished() {
     if (didFinish) return;
     didFinish = true;
-    doc.finishedAt = Date.now();
+    if (!doc.finishedAt) doc.finishedAt = Date.now(); // при перечитывании остаётся дата первого раза
     putDoc(doc);
     // «Книга прочитана»: опыт, уровень, новые достижения, оценка и жанр
     let res = null;

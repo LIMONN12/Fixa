@@ -19,6 +19,10 @@ export const RULES = {
   minShare: 0.2,              // опыт за книгу — если в Fixa прочитано хотя бы 20%
   booksPerDay: 10,            // больше в день — без опыта
   oneSittingWords: 15000,     // «На одном дыхании»: книга не короче ~55 страниц за сутки
+  rereadShare: 0.25,          // перечитывание — четверть базовой награды…
+  rereadMinShare: 0.5,        // …если заново прочитана хотя бы половина книги…
+  rereadGapDays: 30,          // …и не чаще раза в 30 дней для одной книги
+  comebackXp: 50,             // бонус за дочитанную отложенную книгу («Рукописи не горят»)
   bookWords: 2500,            // книга — от ~9 страниц; короче — заметка, а не книга
   pastedBookWords: 20000,     // вставленный текст и статья по ссылке — книга, только если очень длинные
   // Книги, дочитанные до «Пути» (о них известно меньше), — только с датой до этого дня и не больше 300
@@ -95,16 +99,21 @@ export function readShare(r) {
   return plausible / words;
 }
 
-/** Опыт за прочтение (без лимитов «книг в день» и старых книг — их учитывает computeJourney) */
+/**
+ * Опыт за прочтение (без лимитов «книг в день», старых книг и перерыва между перечитываниями —
+ * их учитывает computeJourney). Повторное прочтение — четверть базы, если заново прочитана половина книги:
+ * просто открыть дочитанную книгу ещё раз недостаточно.
+ */
 export function readXP(r) {
-  if (!r || r.deleted || (r.n | 0) !== 1) return 0; // перечитывание опыта не даёт
+  if (!r || r.deleted || (r.n | 0) < 1) return 0;
   const words = num(r.words);
   const base = RULES.bookBase * Math.min(1, words / RULES.bookFullWords);
-  if (r.legacy) return num(r.finished) < RULES.legacyBefore ? Math.round(base) : 0;
+  if (r.legacy) return (r.n | 0) === 1 && num(r.finished) < RULES.legacyBefore ? Math.round(base) : 0;
   const share = readShare(r);
+  if ((r.n | 0) > 1) return share >= RULES.rereadMinShare ? Math.round(base * RULES.rereadShare) : 0;
   if (share < RULES.minShare) return 0;
   const pages = Math.min(RULES.pagesXpMax, pagesOf(words) / RULES.pagesPerXp);
-  return Math.round(base + pages * share);
+  return Math.round(base + pages * share + (r.comeback ? RULES.comebackXp : 0));
 }
 
 /** Опыт за чтение в конкретный день: только новые слова и не быстрее maxWpm */
@@ -149,6 +158,12 @@ export function mergeJr(p, q) {
   if (!Number.isFinite(out.s)) out.s = 0;
   for (const [x, y] of [...(p.r || []), ...(q.r || [])]) coverRange(out, x, y);
   if (p.rv || q.rv) out.rv = 1;
+  // Повторное прочтение, которое идёт сейчас (p), и начало последнего засчитанного (pd):
+  // засчитанное уже не возвращается из старой копии
+  const pd = Math.max(num(p.pd), num(q.pd));
+  if (pd) out.pd = pd;
+  const pass = [p.p, q.p].filter((x) => x && num(x.s) > pd).sort((a, b) => num(b.s) - num(a.s) || num(b.w) - num(a.w))[0];
+  if (pass) out.p = { s: num(pass.s), w: num(pass.w), ms: num(pass.ms) };
   return out;
 }
 
@@ -275,8 +290,13 @@ export function computeJourney(f = {}) {
   const reads = (Array.isArray(f.reads) ? f.reads : []).filter((r) => r && !r.deleted);
   let books = 0, legacy = 0;
   const perDay = new Map();
+  const lastByKey = new Map();
   for (const r of [...reads].sort((a, b) => num(a.finished) - num(b.finished))) {
     let x = readXP(r);
+    // Перечитывание той же книги — не чаще раза в rereadGapDays
+    const prev = lastByKey.get(r.key);
+    if (x > 0 && (r.n | 0) > 1 && prev !== undefined && num(r.finished) - prev < RULES.rereadGapDays * DAY) x = 0;
+    if (r.key) lastByKey.set(r.key, num(r.finished));
     if (x > 0 && r.legacy && ++legacy > RULES.legacyMax) x = 0;
     else if (x > 0 && !r.legacy) {
       const day = Math.floor(num(r.finished) / DAY);

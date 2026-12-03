@@ -44,7 +44,7 @@ export function today() {
  * Добавить прочитанное к сегодняшнему дню. xw — сколько из этих слов прочитано впервые
  * (перечитанное не в счёт): по ним начисляется опыт «Пути читателя».
  */
-export function addReading({ ms = 0, words = 0, pages = 0, flow = 0, xw = 0 } = {}) {
+export function addReading({ ms = 0, words = 0, pages = 0, flow = 0, xw = 0, session = false } = {}) {
   if (!(ms > 0 || words > 0 || pages > 0)) return;
   const k = dayKey();
   const d = stats.days[k] || (stats.days[k] = { ms: 0, words: 0, pages: 0, flow: 0, xw: 0 });
@@ -55,6 +55,12 @@ export function addReading({ ms = 0, words = 0, pages = 0, flow = 0, xw = 0 } = 
   // Дробные слова копим точно — округляем при показе
   d.xw = Math.round(((d.xw || 0) + Math.max(0, xw)) * 100) / 100;
   const hour = new Date().getHours();
+  // Сессии за день и любимые часы чтения — для статистики «Пути читателя»
+  if (session) d.s = (d.s || 0) + 1;
+  if (ms > 0) {
+    if (!Array.isArray(stats.hours) || stats.hours.length !== 24) stats.hours = Array(24).fill(0);
+    stats.hours[hour] = Math.round(stats.hours[hour] + ms);
+  }
   if (ms > 0 && hour >= 0 && hour < 4) { stats.flags.nightOwl = true; d.night = 1; }
   if (ms > 0 && hour >= 5 && hour < 7) stats.flags.earlyBird = true;
   if (!d.met && d.ms >= goalMs()) {
@@ -179,6 +185,7 @@ export function startSession({ always = () => false, maxWpm = () => 900, onCount
   let last = performance.now();
   let lastActive = Date.now();
   let pendingWords = 0, pendingFresh = 0, pendingPages = 0;
+  let sessionMs = 0, sessionDay = ''; // длительность этой сессии; день, в который она уже посчитана
   let paused = false;
   let bank = 0;
   let pageAt = performance.now();
@@ -193,7 +200,11 @@ export function startSession({ always = () => false, maxWpm = () => 900, onCount
     // Из засчитанных слов «новые» — в той же доле, что и среди всех пролистанных
     const xw = pendingWords > 0 ? pendingFresh * (words / pendingWords) : 0;
     const ms = active ? dt : 0;
-    addReading({ ms, words, xw, pages: pendingPages });
+    const day = ms > 0 ? dayKey() : '';
+    const fresh = ms > 0 && day !== sessionDay;
+    if (fresh) sessionDay = day;
+    addReading({ ms, words, xw, pages: pendingPages, session: fresh });
+    if (ms > 0) { sessionMs += ms; if (sessionMs > (stats.longestMs || 0)) stats.longestMs = Math.round(sessionMs); }
     if (ms > 0 || words > 0) { try { onCount?.({ ms, words, xw }); } catch (e) { console.warn(e); } }
     pendingWords = 0; pendingFresh = 0; pendingPages = 0;
   };
@@ -236,7 +247,7 @@ export function mergeStats(o) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !d || typeof d.ms !== 'number') continue;
     const cur = stats.days[k];
     if (!cur || cur.ms < d.ms) {
-      stats.days[k] = { ms: n(d.ms), words: n(d.words), pages: n(d.pages), flow: n(d.flow), ...('xw' in d ? { xw: n(d.xw) } : {}), ...(d.met ? { met: true } : {}), ...(d.night || cur?.night ? { night: 1 } : {}) };
+      stats.days[k] = { ms: n(d.ms), words: n(d.words), pages: n(d.pages), flow: n(d.flow), ...('xw' in d ? { xw: n(d.xw) } : {}), ...(d.s ? { s: n(d.s) } : {}), ...(d.met ? { met: true } : {}), ...(d.night || cur?.night ? { night: 1 } : {}) };
     } else if (d.night && !cur.night) cur.night = 1;
   }
   for (const [k, v] of Object.entries(o.unlocked || {})) if (!stats.unlocked[k] && typeof v === 'number') stats.unlocked[k] = v;
@@ -244,6 +255,11 @@ export function mergeStats(o) {
   stats.bestStreak = Math.max(stats.bestStreak || 0, n(o.bestStreak));
   stats.flowBest = Math.max(stats.flowBest || 0, n(o.flowBest));
   stats.libraryMax = Math.max(stats.libraryMax || 0, n(o.libraryMax));
+  stats.longestMs = Math.max(stats.longestMs || 0, n(o.longestMs));
+  if (Array.isArray(o.hours) && o.hours.length === 24) {
+    if (!Array.isArray(stats.hours) || stats.hours.length !== 24) stats.hours = Array(24).fill(0);
+    stats.hours = stats.hours.map((v, i) => Math.max(v, n(o.hours[i])));
+  }
   if (Array.isArray(o.tests)) {
     const seen = new Set(stats.tests.map((x) => x.at));
     const extra = o.tests.filter((x) => x && typeof x.normal === 'number' && typeof x.at === 'number' && !seen.has(x.at));

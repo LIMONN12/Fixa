@@ -1,5 +1,5 @@
 // Вкладка «Путь» и экран «Книга прочитана». Данные и правила — journey.js / journey-rules.js.
-import { h, icon, sheet, haptic, stagger, fill } from './ui.js';
+import { h, icon, sheet, haptic, stagger, fill, toast, confirmSheet } from './ui.js';
 import { t, nf, pl, lang, fmtDuration } from './i18n.js';
 import { stats, today, dayKey } from './stats.js';
 import { cachedMe } from './api.js';
@@ -7,7 +7,7 @@ import { coverEl } from './covers.js';
 import { getDoc } from './db.js';
 import { confetti } from './celebrate.js';
 import { ACHIEVEMENTS, TITLES, GENRES, RULES, momentum, nearest, readXP, pagesOf } from './journey-rules.js';
-import { journey, shownTitle, setTitle, allReads, updateRead, onJourney, markVisited } from './journey.js';
+import { journey, shownTitle, setTitle, allReads, updateRead, onJourney, markVisited, books, updateBook, shelves, addShelf, toggleShelf } from './journey.js';
 
 const CATS = ['books', 'habit', 'time', 'genres', 'feats', 'fixa'];
 const titleOf = (id) => TITLES.find((x) => x.id === id) || TITLES[0];
@@ -29,11 +29,11 @@ export function renderJourney(root, ctx, { animate = false } = {}) {
 
   function paint() {
     const j = journey();
-    const reads = allReads().sort((a, b) => b.finished - a.finished);
+    const list = books().sort((a, b) => b.finished - a.finished);
     fill(main,
       hero(j),
       momentumCard(),
-      recentSection(reads, ctx),
+      recentSection(list, ctx),
       nearestSection(j),
       achievementsSection(j),
       h('p', { class: 'muted small center jr-note', text: t('jPrivacy') }));
@@ -91,13 +91,15 @@ function momentumCard() {
       m.days ? h('small', { class: 'muted block', text: diff > 0 ? t('jMomentumUp', { n: diff }) : diff < 0 ? t('jMomentumDown', { n: -diff }) : t('jMomentumSame') }) : null));
 }
 
-function bookCover(r) {
+export function bookCover(r, cls = 'jr-cover') {
   // Обложка — у книги в библиотеке (если она ещё там); иначе сгенерированная с названием
-  return coverEl({ id: r.docId || '', title: r.title, author: r.author, cover: !!r.docId }, 'jr-cover');
+  return coverEl({ id: r.docId || '', title: r.title, author: r.author, cover: !!r.docId }, cls);
 }
 
 function recentSection(reads, ctx) {
-  const head = h('div', { class: 'jr-sec-head' }, h('h4', { class: 'ap-title', text: reads.length ? `${t('jRecent')} · ${nf(reads.length)}` : t('jRecent') }));
+  const head = h('div', { class: 'jr-sec-head' },
+    h('h4', { class: 'ap-title', text: reads.length ? `${t('jRecent')} · ${nf(reads.length)}` : t('jRecent') }),
+    reads.length ? h('button', { class: 'jr-more', onClick: () => ctx.go('#/shelf') }, t('jSeeAll'), h('span', { class: 'chev', text: '›' })) : null);
   if (!reads.length) {
     return h('section', { class: 'jr-sec' }, head,
       h('div', { class: 'jr-card jr-empty' },
@@ -107,7 +109,7 @@ function recentSection(reads, ctx) {
         h('button', { class: 'btn small primary', onClick: () => ctx.go('#/') }, icon('book', 16), t('jOpenLibrary'))));
   }
   return h('section', { class: 'jr-sec' }, head,
-    h('div', { class: 'jr-shelf' }, reads.slice(0, 20).map((r) => h('button', { class: 'jr-book', onClick: () => readSheet(r.id, ctx) },
+    h('div', { class: 'jr-shelf' }, reads.slice(0, 20).map((r) => h('button', { class: 'jr-book', onClick: () => bookCard(r.key, ctx) },
       bookCover(r),
       h('span', { class: 'jr-book-title', text: r.title }),
       r.rating ? h('small', { class: 'jr-book-stars', 'aria-label': t('jStars', { n: r.rating }), text: '★'.repeat(r.rating) })
@@ -187,7 +189,7 @@ function xpSheet() {
   const s = sheet(h('div', { class: 'jr-rules' },
     h('h3', { class: 'sheet-title', text: t('jHowXp') }),
     h('ul', { class: 'jr-rule-list' },
-      [['📖', 'jRuleReading'], ['🎯', 'jRuleGoal'], ['📗', 'jRuleBook'], ['✂️', 'jRuleShort'], ['🔎', 'jRuleShare'], ['🏅', 'jRuleAch'], ['⚖️', 'jRuleFair']]
+      [['📖', 'jRuleReading'], ['🎯', 'jRuleGoal'], ['📗', 'jRuleBook'], ['✂️', 'jRuleShort'], ['🔎', 'jRuleShare'], ['🔁', 'jRuleReread'], ['📜', 'jRuleComeback'], ['🏅', 'jRuleAch'], ['⚖️', 'jRuleFair']]
         .map(([ic, k]) => h('li', {}, h('span', { 'aria-hidden': 'true', text: ic }), h('span', { text: t(k) })))),
     h('div', { class: 'jr-breakdown' },
       [['jbReading', b.reading], ['jbGoals', b.goals], ['jbBooks', b.books], ['jbAch', b.achievements]]
@@ -195,7 +197,7 @@ function xpSheet() {
     h('button', { class: 'btn primary', onClick: () => s.close() }, t('ok'))), { tall: true, label: t('jHowXp') });
 }
 
-function stars(value, onPick) {
+export function stars(value, onPick) {
   const wrap = h('div', { class: 'jr-stars', role: 'radiogroup', 'aria-label': t('jRate') });
   const paint = (v) => fill(wrap, [1, 2, 3, 4, 5].map((n) => h('button', {
     class: 'jr-star' + (n <= v ? ' on' : ''), role: 'radio', 'aria-checked': String(n === v), 'aria-label': t('jStars', { n }),
@@ -205,27 +207,96 @@ function stars(value, onPick) {
   return wrap;
 }
 
-function genrePicker(current, onPick) {
+/** Выбор жанра. collapsed — показать только выбранный и «изменить» (в карточке книги, где жанр уже есть) */
+export function genrePicker(current, onPick, { collapsed = false } = {}) {
   const wrap = h('div', { class: 'jr-genres' });
-  const paint = (g) => fill(wrap, GENRES.map((id) => h('button', { class: 'gchip', 'aria-pressed': String(id === g), onClick: () => { paint(id); haptic(); onPick(id); } }, t('g_' + id))));
+  let open = !collapsed || !current;
+  const paint = (g) => fill(wrap, open
+    ? GENRES.map((id) => h('button', { class: 'gchip', 'aria-pressed': String(id === g), onClick: () => { paint(id); haptic(); onPick(id); } }, t('g_' + id)))
+    : [h('button', { class: 'gchip', 'aria-pressed': 'true', onClick: () => { open = true; paint(g); } }, t('g_' + g)),
+      h('button', { class: 'gchip add', onClick: () => { open = true; paint(g); } }, icon('pen', 13), ' ', t('jEdit'))]);
   paint(current);
   return wrap;
 }
 
-async function readSheet(id, ctx) {
-  const r = allReads().find((x) => x.id === id);
-  if (!r) return;
-  const doc = r.docId ? await getDoc(r.docId).catch(() => null) : null;
-  const xp = readXP(r);
+/** «У костра»: короткое личное воспоминание о книге (сохраняется само, пока печатают) */
+export function campfire(value, onSave) {
+  const status = h('small', { class: 'muted mm-status', 'aria-live': 'polite' });
+  const area = h('textarea', { class: 'input mm-area', rows: 3, maxlength: 1000, placeholder: t('mmPlaceholder'), 'aria-label': t('mmAsk') });
+  area.value = value || '';
+  let timer = 0, last = area.value;
+  const save = () => {
+    clearTimeout(timer);
+    const v = area.value.trim();
+    if (v === last.trim()) return;
+    last = area.value;
+    Promise.resolve(onSave(v)).then(() => { status.textContent = t('mmSaved'); });
+  };
+  area.addEventListener('input', () => { status.textContent = ''; clearTimeout(timer); timer = setTimeout(save, 900); });
+  area.addEventListener('blur', save);
+  return h('div', { class: 'field mm' },
+    h('span', { class: 'field-label' }, h('span', { 'aria-hidden': 'true', text: '🔥 ' }), t('mmAsk')),
+    area,
+    h('div', { class: 'mm-foot' }, h('small', { class: 'muted' }, icon('lock', 12), ' ', t('mmPrivate')), status));
+}
+
+/** Свои полки книги: нажатие кладёт на полку или снимает с неё */
+function shelfChips(key) {
+  const wrap = h('div', { class: 'jr-genres sh-chips' });
+  const paint = () => fill(wrap,
+    shelves().map((sh) => h('button', { class: 'gchip', 'aria-pressed': String(sh.keys.includes(key)), onClick: () => { toggleShelf(sh.id, key); haptic(); paint(); } }, sh.name)),
+    h('button', { class: 'gchip add', onClick: async () => {
+      const m = await import('./shelf.js');
+      const name = await m.askShelfName();
+      if (!name) return;
+      const sh = addShelf(name);
+      if (sh) toggleShelf(sh.id, key);
+      paint();
+    } }, '+ ', t('shNewShelf')));
+  paint();
+  return wrap;
+}
+
+/** Карточка книги из «Прочитанного»: оценка, жанр, «любимая», воспоминание, полки */
+export async function bookCard(key, ctx) {
+  const b = books().find((x) => x.key === key);
+  if (!b) return;
+  const doc = b.docId ? await getDoc(b.docId).catch(() => null) : null;
+  // Опыт за книгу — как в итоге: повторное прочтение раньше чем через 30 дней не в счёт
+  let prevFin = 0;
+  const xp = b.reads.reduce((t0, r) => { const x = (r.n | 0) > 1 && prevFin && r.finished - prevFin < RULES.rereadGapDays * 864e5 ? 0 : readXP(r); prevFin = r.finished; return t0 + x; }, 0);
+  const when = b.times > 1
+    ? `${t('shReadN', { n: nf(b.times), w: pl(b.times, 'times') })} · ${t('shFirstLast', { a: fmtDate(b.first.finished), b: fmtDate(b.last.finished) })}`
+    : t('jFinishedOn', { d: fmtDate(b.finished) });
+  const meta = [t('jPagesN', { n: nf(b.pages), p: pl(b.pages, 'pages') }), b.genre ? t('g_' + b.genre) : '', b.year ? String(b.year) : '', b.readMs > 60000 ? t('jReadTime', { t: fmtDuration(b.readMs) }) : ''].filter(Boolean).join(' · ');
+  let fav = b.fav;
+  const favBtn = h('button', { class: 'btn small fav-btn', 'aria-pressed': String(fav), onClick: () => {
+    fav = !fav;
+    favBtn.setAttribute('aria-pressed', String(fav));
+    haptic(10);
+    updateBook(key, { fav });
+  } }, icon('heart', 16), t('shFav1'));
   const s = sheet(h('div', { class: 'jr-read' },
-    h('div', { class: 'jr-read-head' }, bookCover(r),
-      h('div', {}, h('h3', { class: 'sheet-title', text: r.title }), r.author ? h('p', { class: 'muted', text: r.author }) : null,
-        h('p', { class: 'small muted', text: [t('jFinishedOn', { d: fmtDate(r.finished) }), t('jPagesN', { n: nf(pagesOf(r.words)), p: pl(pagesOf(r.words), 'pages') }), r.readMs > 60000 ? t('jReadTime', { t: fmtDuration(r.readMs) }) : ''].filter(Boolean).join(' · ') }),
-        xp ? h('span', { class: 'jr-xp-pill', text: t('jPlusXp', { n: nf(xp) }) }) : null)),
-    h('div', { class: 'field' }, h('span', { class: 'field-label', text: t('jRate') }), stars(r.rating, (v) => updateRead(r.id, { rating: v }))),
-    h('div', { class: 'field' }, h('span', { class: 'field-label', text: t('jGenre') }), genrePicker(r.genre, (g) => updateRead(r.id, { genre: g }))),
-    doc && !doc.deletedAt ? h('button', { class: 'btn', onClick: () => { s.close(); ctx.go('#/read/' + doc.id); } }, icon('book', 18), t('read')) : null,
-    h('button', { class: 'btn primary', onClick: () => s.close() }, t('jDone'))), { tall: true, label: r.title });
+    h('div', { class: 'jr-read-head' }, bookCover(b),
+      h('div', {},
+        h('h3', { class: 'sheet-title', text: b.title }),
+        h('p', { class: 'muted', text: b.author || t('shUnknownAuthor') }),
+        h('p', { class: 'small muted', text: meta }),
+        h('p', { class: 'small muted', text: when }))),
+    h('div', { class: 'row jr-read-acts' }, favBtn, xp ? h('span', { class: 'jr-xp-pill', text: t('jPlusXp', { n: nf(xp) }) }) : null),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: t('jRate') }), stars(b.rating, (v) => updateBook(key, { rating: v }))),
+    campfire(b.memory, (v) => updateBook(key, { memory: v })),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: t('jGenre') }), genrePicker(b.genre, (g) => updateBook(key, { genre: g }), { collapsed: true })),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: t('shAddToShelf') }), shelfChips(key)),
+    doc && !doc.deletedAt ? h('button', { class: 'btn', onClick: () => { s.close(); ctx.go('#/read/' + doc.id); } }, icon('book', 18), t('shOpenBook')) : null,
+    h('button', { class: 'btn primary', onClick: () => s.close() }, t('jDone')),
+    h('button', { class: 'btn danger-text', onClick: async () => {
+      if (!(await confirmSheet({ title: t('shRemove'), text: t('shRemoveText'), ok: t('delete'), cancel: t('cancel'), danger: true }))) return;
+      await updateBook(key, { deleted: true });
+      s.close();
+      toast(t('shRemoved'));
+    } }, t('shRemove'))), { tall: true, label: b.title });
+  return s;
 }
 
 // ---------------- «Книга прочитана» ----------------
@@ -238,7 +309,7 @@ export function completionSheet(res, ctx, onDone) {
   const fromP = leveled ? 0 : span > 0 ? Math.max(0, (before.xp - after.cur) / span) : 0;
   const toP = span > 0 ? Math.min(1, (after.xp - after.cur) / span) : 1;
   const fill0 = h('span', { style: { transform: `scaleX(${fromP.toFixed(4)})` } });
-  const note = read.n > 1 ? t('jDoneRereadNote') : res.bookXp <= 0 ? t('jDoneNoXp') : '';
+  const note = read.n > 1 ? (res.bookXp > 0 ? '' : t('jDoneRereadNote')) : res.bookXp <= 0 ? t('jDoneNoXp') : '';
   const ti = titleOf(after.title);
   const s = sheet(h('div', { class: 'jr-done' },
     h('div', { class: 'jr-done-head' }, bookCover(read),
@@ -259,6 +330,7 @@ export function completionSheet(res, ctx, onDone) {
       fresh.map((a) => h('div', { class: 'jr-done-ach-row' }, h('span', { 'aria-hidden': 'true', text: a.icon }), h('strong', { text: t('b_' + a.id) }), h('small', { class: 'muted', text: t('jPlusXp', { n: RULES.rarityXp[a.rarity] }) })))) : null,
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: t('jRate') }), stars(read.rating, (v) => updateRead(read.id, { rating: v }))),
     read.genre ? null : h('div', { class: 'field' }, h('span', { class: 'field-label', text: t('jGenreAsk') }), genrePicker('', (g) => updateRead(read.id, { genre: g }))),
+    campfire(read.memory, (v) => updateRead(read.id, { memory: v })),
     h('div', { class: 'row jr-done-actions' },
       h('button', { class: 'btn', onClick: () => { s.close(); setTimeout(() => ctx.go('#/journey'), 220); } }, icon('compass', 18), t('jToJourney')),
       h('button', { class: 'btn primary', onClick: () => s.close() }, t('jDone')))),
